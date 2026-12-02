@@ -14,6 +14,12 @@ and the pull requests of every git repository in the workspace.
 - **Branches and sync**: the "Current branch" dropdown switches, creates, renames and deletes branches;
   the sync button fetches, pulls, pushes or publishes the branch through VS Code's git
   (same credentials). Commits not pushed yet are marked with ↑ in History.
+- **Conflicts**: during a merge, rebase, cherry-pick or revert, the Changes tab says which branch
+  goes into which (with "commit N of M" in a rebase), lists the conflicted files first and offers
+  **Continue** / **Abort**. In the editor each conflict block names its two sides after where they
+  come from (`master`, `your work (replayskip)`) instead of Current / Incoming, which swap in a
+  rebase, with Keep buttons and a diff of what each side changed since the common ancestor.
+  A file counts as resolved once it is saved without conflict markers; Continue stages it.
 - **Pull Requests**: open / closed PRs from the repository's GitHub remote → files changed → diff,
   for the whole PR or a single commit of it. **Checkout** fetches the PR into a local branch
   (the head branch, or `pr/<number>` for forks).

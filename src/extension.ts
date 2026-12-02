@@ -1,5 +1,6 @@
 import * as path from 'path'
 import * as vscode from 'vscode'
+import { ConflictLabels } from './conflict-editor'
 import { GitHubClient } from './github'
 import { getWorkingChanges } from './git'
 import {
@@ -197,6 +198,9 @@ export async function activate(context: vscode.ExtensionContext) {
   branchCommand('desktopView.ctx.renameBranch', renameBranchInteractive)
   branchCommand('desktopView.ctx.deleteBranch', deleteBranchInteractive)
   command('desktopView.ctx.copyBranchName', (a: WebviewContextArgs) => a.branch && vscode.env.clipboard.writeText(a.branch))
+
+  // Names the sides of conflict blocks in the editor (branch, commit, your work) instead of Current / Incoming.
+  context.subscriptions.push(new ConflictLabels(repos, context))
 
   // Status bar shortcut, like the "current repository" button in GitHub Desktop.
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50)

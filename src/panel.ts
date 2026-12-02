@@ -2,6 +2,7 @@ import { FSWatcher, watch } from 'fs'
 import * as path from 'path'
 import * as vscode from 'vscode'
 import {
+  abortOperation,
   absoluteGitDir,
   canUndoLastCommit,
   checkoutBranch,
@@ -9,6 +10,7 @@ import {
   commitBase,
   commitChanges,
   commitExists,
+  continueOperation,
   createBranch,
   deleteBranch,
   discardPatch,
@@ -21,6 +23,7 @@ import {
   getFileContent,
   getHeadSha,
   getHistory,
+  getOperation,
   dropPullStash,
   getSyncStatus,
   isBlockedByLocalChanges,
@@ -30,14 +33,25 @@ import {
   getWorkingDiff,
   git,
   listBranches,
+  markResolved,
   mergeBase,
+  stageResolvedConflicts,
   renameBranch,
   restoreToHead,
   undoLastCommit,
   validateBranchName,
 } from './git'
 import { GitHubClient } from './github'
-import { ChangedFile, DiffSource, HostToWebview, RepoInfo, SyncAction, SyncStatus, WebviewToHost } from './protocol'
+import {
+  ChangedFile,
+  DiffSource,
+  HostToWebview,
+  OperationKind,
+  RepoInfo,
+  SyncAction,
+  SyncStatus,
+  WebviewToHost,
+} from './protocol'
 import { repositoryQualifiers } from './repo-names'
 import { RepoRegistry } from './repos'
 
@@ -128,6 +142,12 @@ export class DesktopViewPanel implements vscode.Disposable {
           this.scheduleRefresh()
         }
       }),
+      // Saving a conflicted file without markers resolves it: refresh so Continue unlocks.
+      vscode.workspace.onDidSaveTextDocument(doc => {
+        if (doc.uri.scheme === 'file' && doc.uri.fsPath.startsWith(this.root + path.sep)) {
+          this.scheduleRefresh()
+        }
+      }),
       panel.onDidChangeViewState(e => {
         if (e.webviewPanel.visible) {
           this.scheduleRefresh()
@@ -181,7 +201,8 @@ export class DesktopViewPanel implements vscode.Disposable {
     if (!add(logs, true)) {
       add(logs, false)
     }
-    add(gitDir, false, name => name === 'HEAD' || name === 'FETCH_HEAD')
+    // Starting, finishing or stepping through a merge, rebase, cherry-pick or revert.
+    add(gitDir, false, name => GitDirStateFiles.has(name))
   }
 
   get repositoryRoot() {
@@ -333,8 +354,8 @@ export class DesktopViewPanel implements vscode.Disposable {
         return
       }
       case 'loadChanges': {
-        const files = await getWorkingChanges(root)
-        this.post({ type: 'changes', files })
+        const [files, operation] = await Promise.all([getWorkingChanges(root), getOperation(root)])
+        this.post({ type: 'changes', files, operation })
         return
       }
       case 'loadDiff': {
@@ -474,6 +495,48 @@ export class DesktopViewPanel implements vscode.Disposable {
           await dropPullStash(root)
           await this.sendSyncStatus()
         }
+        return
+      }
+      case 'markResolved':
+        try {
+          await markResolved(root, message.path)
+        } catch (e) {
+          void vscode.window.showWarningMessage(gitErrorText(e))
+        }
+        this.scheduleRefresh()
+        return
+      case 'continueOperation': {
+        const operation = await getOperation(root)
+        if (!operation) {
+          this.scheduleRefresh()
+          return
+        }
+        try {
+          await stageResolvedConflicts(root)
+          await continueOperation(root, operation.kind)
+        } catch (e) {
+          // A rebase that stops on the next commit's conflicts is not a failure: the banner shows them.
+          const next = await getOperation(root)
+          const conflicted = next !== null && (await getWorkingChanges(root)).some(f => f.status === 'conflicted')
+          if (!conflicted) {
+            this.post({
+              type: 'operationFailed',
+              title: `Could not continue the ${operation.kind}`,
+              message: gitErrorText(e),
+              canStash: false,
+            })
+          }
+        } finally {
+          this.scheduleRefresh()
+        }
+        return
+      }
+      case 'abortOperation': {
+        const operation = await getOperation(root)
+        if (operation && (await confirmAbort(operation.kind))) {
+          await abortOperation(root, operation.kind)
+        }
+        this.scheduleRefresh()
         return
       }
       case 'openDiffInEditor':
@@ -630,6 +693,15 @@ const revisionContents = new Map<string, string>()
 export const revisionContentProvider: vscode.TextDocumentContentProvider = {
   provideTextDocumentContent: uri => revisionContents.get(uri.toString()) ?? '',
 }
+let revisionNonce = 0
+
+/** A read-only document with `text`, shown as `label/filePath` (the extension still picks the language). */
+export function revisionTextUri(label: string, filePath: string, text: string): vscode.Uri {
+  // A fresh query each time: VS Code keeps documents by URI and would otherwise show stale text.
+  const uri = vscode.Uri.from({ scheme: RevisionScheme, path: `/${label}/${filePath}`, query: String(++revisionNonce) })
+  revisionContents.set(uri.toString(), text)
+  return uri
+}
 
 /** Opens a file as it is in a commit or pull request (read-only). */
 export async function openFileAtRevision(deps: PanelDeps, root: string, source: DiffSource, file: ChangedFile) {
@@ -707,6 +779,34 @@ export async function discardChanges(root: string, files: ReadonlyArray<ChangedF
     await restoreToHead(root, trashed)
   }
   return true
+}
+
+/** Files directly in the git dir whose creation or removal should refresh the panel. */
+const GitDirStateFiles = new Set([
+  'HEAD',
+  'FETCH_HEAD',
+  'MERGE_HEAD',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'REBASE_HEAD',
+  'rebase-merge',
+  'rebase-apply',
+])
+
+const AbortDetail: Record<OperationKind, string> = {
+  merge: 'The branch and the files go back to how they were before the merge.',
+  rebase: 'The branch goes back to how it was before the rebase, including the commits already replayed.',
+  'cherry-pick': 'The branch and the files go back to how they were before the cherry-pick.',
+  revert: 'The branch and the files go back to how they were before the revert.',
+}
+
+async function confirmAbort(kind: OperationKind): Promise<boolean> {
+  const choice = await vscode.window.showWarningMessage(
+    `Abort the ${kind}?`,
+    { modal: true, detail: `${AbortDetail[kind]} Conflicts resolved so far are lost.` },
+    'Abort'
+  )
+  return choice === 'Abort'
 }
 
 /** Errors from VS Code's git API carry git's output in `stderr`. */

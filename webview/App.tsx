@@ -7,6 +7,7 @@ import {
   CommitSummary,
   DiffSource,
   HostToWebview,
+  OperationState,
   PullRequestSummary,
   RepoInfo,
   SyncAction,
@@ -14,6 +15,7 @@ import {
   DiffResult,
 } from '../src/protocol'
 import { CommitBox, StashBar, UndoBar } from './components/CommitBox'
+import { ConflictBanner } from './components/ConflictBanner'
 import { Avatar, Icon, Loading, Placeholder, Resizer } from './components/Common'
 import { ContextSource, DiffOptions, DiffState, DiffView, LineSelection } from './components/DiffView'
 import { CheckState, FileChecks, FileList } from './components/FileList'
@@ -92,6 +94,8 @@ export function App() {
 
   // Changes
   const [changes, setChanges] = useState<ChangedFile[] | null>(null)
+  /** A merge, rebase, cherry-pick or revert waiting for the user; commits then go through it. */
+  const [operation, setOperation] = useState<OperationState | null>(null)
   const [changePath, setChangePath] = useState<string | null>(null)
   /** All selected changes (Ctrl/Shift click); the diff shows only when exactly one is. */
   const [changePaths, setChangePaths] = useState<string[]>([])
@@ -210,6 +214,7 @@ export function App() {
     setSyncStatus(null)
     setSyncing(null)
     setChanges(null)
+    setOperation(null)
     setChangePath(null)
     setChangePaths([])
     setCommits([])
@@ -261,7 +266,9 @@ export function App() {
           setRepo(m.current)
           return
         case 'changes':
-          setChanges(m.files)
+          // Conflicted files first: they block the operation.
+          setChanges([...m.files.filter(f => f.status === 'conflicted'), ...m.files.filter(f => f.status !== 'conflicted')])
+          setOperation(m.operation)
           return
         case 'history':
           if (m.compareKey !== live.current.compareKey) {
@@ -730,6 +737,8 @@ export function App() {
       : undefined
 
   const includedFiles = (changes ?? []).filter(f => checkState(f) !== 'unchecked')
+  /** Still blocking Continue: markers left in the file, or a deletion or binary file to decide on. */
+  const conflicted = (changes ?? []).filter(f => f.status === 'conflicted' && f.conflict !== 'resolved')
 
   const commit = () => {
     const entries: CommitEntry[] = []
@@ -867,6 +876,17 @@ export function App() {
           </button>
         </div>
       ) : null}
+      {tab === 'changes' && operation ? (
+        <ConflictBanner
+          operation={operation}
+          conflictedCount={conflicted.length}
+          onContinue={() => {
+            setFailure(null)
+            post({ type: 'continueOperation' })
+          }}
+          onAbort={() => post({ type: 'abortOperation' })}
+        />
+      ) : null}
       <div className="main">
         <div className="sidebar" style={{ width: sidebarWidth }}>
           <div className="tabs" role="tablist">
@@ -901,9 +921,45 @@ export function App() {
                     setChangePath(focus.path)
                     setChangePaths(files.map(f => f.path))
                   }}
-                  onOpenDiff={() => openInEditor()}
-                  header={`${changes.length} changed file${changes.length === 1 ? '' : 's'}`}
-                  checks={fileChecks}
+                  onOpenDiff={f => (f.status === 'conflicted' ? post({ type: 'openFile', path: f.path }) : openInEditor())}
+                  header={
+                    conflicted.length > 0
+                      ? `${conflicted.length} conflicted · ${changes.length} changed file${changes.length === 1 ? '' : 's'}`
+                      : `${changes.length} changed file${changes.length === 1 ? '' : 's'}`
+                  }
+                  // While an operation is in progress, its own commit (Continue) takes what is staged.
+                  checks={operation ? undefined : fileChecks}
+                  rowActions={f =>
+                    f.status === 'conflicted' ? (
+                      <span className="row-actions">
+                        <button
+                          className="icon-button"
+                          title="Open the file in the editor"
+                          onMouseDown={e => e.stopPropagation()}
+                          onClick={e => {
+                            e.stopPropagation()
+                            post({ type: 'openFile', path: f.path })
+                          }}
+                        >
+                          <Icon name="go-to-file" />
+                        </button>
+                        {f.conflict === 'manual' ? (
+                          // Nothing to edit away (deleted on one side, or binary): the user decides.
+                          <button
+                            className="icon-button"
+                            title="Mark as resolved, keeping the file as it is now (git add)"
+                            onMouseDown={e => e.stopPropagation()}
+                            onClick={e => {
+                              e.stopPropagation()
+                              post({ type: 'markResolved', path: f.path })
+                            }}
+                          >
+                            <Icon name="check" />
+                          </button>
+                        ) : null}
+                      </span>
+                    ) : null
+                  }
                 />
                 {syncStatus?.stashedAt ? (
                   <StashBar
@@ -915,17 +971,21 @@ export function App() {
                     onDiscard={() => post({ type: 'discardStash' })}
                   />
                 ) : null}
-                {lastCommit ? <UndoBar summary={lastCommit.summary} date={lastCommit.date} onUndo={() => post({ type: 'undoLastCommit' })} /> : null}
-                <CommitBox
-                  summary={summary}
-                  description={description}
-                  onSummaryChange={setSummary}
-                  onDescriptionChange={setDescription}
-                  branch={repo.branch}
-                  fileCount={includedFiles.length}
-                  busy={committing}
-                  onCommit={commit}
-                />
+                {operation ? null : (
+                  <>
+                    {lastCommit ? <UndoBar summary={lastCommit.summary} date={lastCommit.date} onUndo={() => post({ type: 'undoLastCommit' })} /> : null}
+                    <CommitBox
+                      summary={summary}
+                      description={description}
+                      onSummaryChange={setSummary}
+                      onDescriptionChange={setDescription}
+                      branch={repo.branch}
+                      fileCount={includedFiles.length}
+                      busy={committing}
+                      onCommit={commit}
+                    />
+                  </>
+                )}
               </>
             )
           ) : null}

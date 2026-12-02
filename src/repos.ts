@@ -156,17 +156,18 @@ export class RepoRegistry implements vscode.Disposable {
 
   /** The repository containing the active editor, else the first one. */
   get activeRoot(): string | undefined {
-    const roots = this.roots
     const active = vscode.window.activeTextEditor?.document.uri
-    if (active?.scheme === 'file') {
-      const match = roots
-        .filter(r => sameFsPath(active.fsPath, r) || sameFsPath(active.fsPath.slice(0, r.length + 1), r + path.sep))
-        .sort((a, b) => b.length - a.length)[0]
-      if (match) {
-        return match
-      }
+    return (active && this.rootOf(active)) ?? this.roots[0]
+  }
+
+  /** The innermost repository containing the file. */
+  rootOf(uri: vscode.Uri): string | undefined {
+    if (uri.scheme !== 'file') {
+      return undefined
     }
-    return roots[0]
+    return this.roots
+      .filter(r => sameFsPath(uri.fsPath, r) || sameFsPath(uri.fsPath.slice(0, r.length + 1), r + path.sep))
+      .sort((a, b) => b.length - a.length)[0]
   }
 
   /** The built-in git extension's repository, whose remote operations use VS Code's credentials. */

@@ -73,7 +73,10 @@ const statusIcons: Record<FileStatus, { icon: string; label: string }> = {
   conflicted: { icon: 'warning', label: 'Conflicted' },
 }
 
-export function StatusIcon(props: { status: FileStatus }) {
+export function StatusIcon(props: { status: FileStatus; conflict?: ChangedFile['conflict'] }) {
+  if (props.conflict === 'resolved') {
+    return <span className="codicon codicon-pass status-icon status-resolved" title="Conflict resolved: staged when you continue" />
+  }
   const { icon, label } = statusIcons[props.status]
   return <span className={`codicon codicon-${icon} status-icon status-${props.status}`} title={label} />
 }

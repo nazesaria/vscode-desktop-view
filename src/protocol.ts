@@ -51,6 +51,12 @@ export interface ChangedFile {
   additions?: number
   deletions?: number
   binary?: boolean
+  /**
+   * Conflicted working tree files only. `markers`: conflict markers are still in the file;
+   * `resolved`: they are gone, and Continue stages the file; `manual`: no markers to remove
+   * (deleted on one side, or binary), so the user marks it as resolved.
+   */
+  conflict?: 'markers' | 'resolved' | 'manual'
   /** Inline patch, only present when the source already provides it (GitHub API). */
   patch?: string
 }
@@ -116,6 +122,38 @@ export interface SyncStatus {
 
 export type SyncAction = 'fetch' | 'pull' | 'push' | 'publish'
 
+export type OperationKind = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+
+/** One side of a conflict, named after what it really is rather than git's ours/theirs. */
+export interface ConflictSide {
+  /** Branch, remote branch or tag the side comes from (`feature`, `origin/main`); null when unknown. */
+  ref: string | null
+  sha: string
+  shortSha: string
+  summary: string
+  /**
+   * Index stage holding this side's version of a conflicted file: 2 is "ours",
+   * which VS Code shows as Current (the HEAD of the conflict markers); 3 is "theirs", shown as Incoming.
+   */
+  stage: 2 | 3
+  /**
+   * Rebase only, on the side being rebased onto: how many of your own commits were already
+   * replayed on top of it. The stage-2 version includes them.
+   */
+  replayed?: number
+}
+
+/** A merge, rebase, cherry-pick or revert that stopped and waits for the user. */
+export interface OperationState {
+  kind: OperationKind
+  /** What you were working on: your branch, or in a rebase the commit of yours being replayed. */
+  yours: ConflictSide | null
+  /** What is being brought in: the merged branch or picked commit, or in a rebase the branch rebased onto. */
+  incoming: ConflictSide | null
+  /** Rebase only: the commit being replayed, counting from 1. */
+  progress?: { current: number; total: number }
+}
+
 export interface DiffRequest {
   source: DiffSource
   file: ChangedFile
@@ -165,6 +203,11 @@ export type WebviewToHost =
   | { type: 'stashAndPull' }
   | { type: 'restoreStash' }
   | { type: 'discardStash' }
+  /** `git add`s a conflicted file, refused while it still has conflict markers. */
+  | { type: 'markResolved'; path: string }
+  | { type: 'continueOperation' }
+  /** Asks for confirmation first. */
+  | { type: 'abortOperation' }
   | { type: 'loadPullRequests'; state: 'open' | 'closed'; page: number }
   | { type: 'loadPullRequest'; number: number }
   | { type: 'loadPullRequestCommitFiles'; number: number; sha: string }
@@ -191,7 +234,7 @@ export type HostToWebview =
   /** A sync or stash action failed; `canStash` offers to stash the changes and pull again. */
   | { type: 'operationFailed'; title: string; message: string; canStash: boolean }
   | { type: 'commitFiles'; sha: string; oldestSha?: string; files: ChangedFile[] }
-  | { type: 'changes'; files: ChangedFile[] }
+  | { type: 'changes'; files: ChangedFile[]; operation: OperationState | null }
   | { type: 'diff'; requestId: number; result: DiffResult }
   | { type: 'fileContent'; requestId: number; text: string | null }
   | { type: 'committed'; sha: string; summary: string; canUndo: boolean }

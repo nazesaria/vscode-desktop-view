@@ -635,6 +635,43 @@ body.resizing .resizer:hover {
   margin-top: 8px;
 }
 
+/* ---------------------------------------------------------------- merge / rebase in progress */
+
+.conflict-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px 6px 12px;
+  background: var(--dv-sidebar-bg);
+  border-bottom: 1px solid var(--dv-border);
+  border-left: 4px solid var(--dv-conflict);
+}
+
+.conflict-banner > .codicon {
+  color: var(--dv-conflict);
+}
+
+.conflict-banner-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.conflict-banner-muted {
+  color: var(--dv-fg-muted);
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.row-actions .icon-button {
+  height: 20px;
+  color: inherit;
+}
+
 .signin-banner {
   display: flex;
   align-items: center;
@@ -1049,6 +1086,10 @@ body.resizing .resizer:hover {
 
 .status-conflicted {
   color: var(--dv-conflict);
+}
+
+.status-resolved {
+  color: var(--dv-add);
 }
 
 /* ---------------------------------------------------------------- diff */

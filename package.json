@@ -389,9 +389,61 @@
             "The colors of the current VS Code theme."
           ],
           "description": "Color palette of the Desktop View tabs. High contrast themes always use the theme colors."
+        },
+        "desktopView.conflictLabels": {
+          "type": "boolean",
+          "default": true,
+          "description": "Name the two sides of each conflict block in the editor after the branch and commit they come from, marking which one is your work, with Keep buttons. Turn off to rely on VS Code's own Current / Incoming buttons (merge-conflict.codeLens.enabled)."
         }
       }
-    }
+    },
+    "colors": [
+      {
+        "id": "desktopView.conflict.yoursHeaderBackground",
+        "description": "Conflict marker line of your work's side.",
+        "defaults": {
+          "dark": "#2ea04366",
+          "light": "#2ea04359",
+          "highContrast": "#2ea04399"
+        }
+      },
+      {
+        "id": "desktopView.conflict.yoursContentBackground",
+        "description": "Your work's lines in a conflict block.",
+        "defaults": {
+          "dark": "#2ea04326",
+          "light": "#2ea04320",
+          "highContrast": "#00000000"
+        }
+      },
+      {
+        "id": "desktopView.conflict.otherHeaderBackground",
+        "description": "Conflict marker line of the other side (the branch merged in or rebased onto).",
+        "defaults": {
+          "dark": "#388bfd66",
+          "light": "#388bfd59",
+          "highContrast": "#388bfd99"
+        }
+      },
+      {
+        "id": "desktopView.conflict.otherContentBackground",
+        "description": "The other side's lines in a conflict block.",
+        "defaults": {
+          "dark": "#388bfd26",
+          "light": "#388bfd20",
+          "highContrast": "#00000000"
+        }
+      },
+      {
+        "id": "desktopView.conflict.baseBackground",
+        "description": "The common ancestor's lines in a diff3-style conflict block.",
+        "defaults": {
+          "dark": "#8080801f",
+          "light": "#8080801a",
+          "highContrast": "#00000000"
+        }
+      }
+    ]
   },
   "scripts": {
     "build": "node esbuild.mjs",

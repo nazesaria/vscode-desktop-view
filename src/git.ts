@@ -6,9 +6,12 @@ import {
   BranchInfo,
   ChangedFile,
   CommitSummary,
+  ConflictSide,
   DiffResult,
   FileStatus,
   GitHubRepoRef,
+  OperationKind,
+  OperationState,
   SyncStatus,
 } from './protocol'
 
@@ -315,20 +318,49 @@ export function parseStatus(output: string): ChangedFile[] {
       continue
     }
     const conflicted = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
+    // Both sides changed the text (UU) or both added it (AA): git wrote markers into the file.
+    const conflict = !conflicted ? {} : { conflict: x === y && (x === 'U' || x === 'A') ? ('markers' as const) : ('manual' as const) }
     if (x === 'R' || x === 'C') {
       const oldPath = parts[i++]
-      files.push({ status: conflicted ? 'conflicted' : mapStatusLetter(x), path, oldPath })
+      files.push({ status: conflicted ? 'conflicted' : mapStatusLetter(x), path, oldPath, ...conflict })
       continue
     }
     const letter = x !== ' ' ? x : y
-    files.push({ status: conflicted ? 'conflicted' : mapStatusLetter(letter), path })
+    files.push({ status: conflicted ? 'conflicted' : mapStatusLetter(letter), path, ...conflict })
   }
   return files.sort((a, b) => a.path.localeCompare(b.path))
 }
 
 export async function getWorkingChanges(root: string): Promise<ChangedFile[]> {
   const output = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-  return parseStatus(output)
+  const files = parseStatus(output)
+  await Promise.all(
+    files.filter(f => f.conflict === 'markers').map(async f => (f.conflict = await textConflictState(root, f.path)))
+  )
+  return files
+}
+
+/** Whether a text conflict was resolved in the editor: its markers are gone. */
+async function textConflictState(root: string, filePath: string): Promise<ChangedFile['conflict']> {
+  let text: string
+  try {
+    text = await fs.readFile(path.join(root, filePath), 'utf8')
+  } catch {
+    return 'manual'
+  }
+  // git does not write markers into binary files.
+  if (text.includes('\0')) {
+    return 'manual'
+  }
+  return ConflictMarker.test(text) ? 'markers' : 'resolved'
+}
+
+/** Stages the conflicted files whose markers are gone, the way Continue does in GitHub Desktop. */
+export async function stageResolvedConflicts(root: string): Promise<void> {
+  const resolved = (await getWorkingChanges(root)).filter(f => f.conflict === 'resolved').map(f => f.path)
+  if (resolved.length > 0) {
+    await git(root, ['add', '--', ...resolved])
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -842,4 +874,238 @@ export function restorePullStash(root: string): Promise<void> {
 
 export function dropPullStash(root: string): Promise<void> {
   return runOnPullStash(root, 'drop')
+}
+
+// ---------------------------------------------------------------------------
+// Merge, rebase, cherry-pick and revert in progress
+
+/**
+ * Where git keeps the given state files. In a linked worktree they live under
+ * `.git/worktrees/<name>/`, so they must not be built from `.git/` by hand.
+ */
+async function gitPaths<T extends string>(root: string, names: ReadonlyArray<T>): Promise<Record<T, string>> {
+  const output = await git(root, ['rev-parse', ...names.flatMap(name => ['--git-path', name])])
+  const lines = output.split('\n')
+  const paths = {} as Record<T, string>
+  names.forEach((name, i) => (paths[name] = path.resolve(root, lines[i] ?? '')))
+  return paths
+}
+
+async function readTrimmed(file: string): Promise<string | null> {
+  try {
+    return (await fs.readFile(file, 'utf8')).trim()
+  } catch {
+    return null
+  }
+}
+
+async function isDirectory(dir: string): Promise<boolean> {
+  try {
+    return (await fs.stat(dir)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function firstLine(text: string | null): string | null {
+  return text?.split('\n')[0].trim() || null
+}
+
+async function conflictSide(root: string, rev: string, ref: string | null, stage: 2 | 3): Promise<ConflictSide | null> {
+  try {
+    const [sha, shortSha, summary] = (await git(root, ['log', '-1', '--format=%H%x1f%h%x1f%s', rev, '--'])).trim().split('\x1f')
+    return sha ? { ref, sha, shortSha, summary: summary ?? '', stage } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A name for a commit: a branch, remote branch or tag pointing at it (`preferred` first,
+ * then local branches, remote branches, tags), else `git name-rev`'s `main~2`.
+ */
+async function nameCommit(root: string, sha: string, preferred: string | null = null): Promise<string | null> {
+  try {
+    const refs = (await git(root, ['for-each-ref', '--points-at', sha, '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']))
+      .split('\n')
+      .filter(ref => ref && !ref.endsWith('/HEAD'))
+    const short = (prefix: string) =>
+      refs.filter(ref => ref.startsWith(prefix)).map(ref => ref.slice(prefix.length))
+    const names = [...short('refs/heads/'), ...short('refs/remotes/'), ...short('refs/tags/')]
+    if (preferred && names.includes(preferred)) {
+      return preferred
+    }
+    if (names.length > 0) {
+      return names[0]
+    }
+    const name = (await git(root, ['name-rev', '--name-only', '--no-undefined', sha])).trim()
+    return name.replace(/^remotes\//, '').replace(/^tags\//, '').replace(/\^0$/, '') || null
+  } catch {
+    return null
+  }
+}
+
+async function upstreamOf(root: string, branch: string | null): Promise<string | null> {
+  if (!branch) {
+    return null
+  }
+  try {
+    return (await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`])).trim() || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The branch being merged, from the first line of MERGE_MSG: `Merge branch 'main'`,
+ * `Merge remote-tracking branch 'origin/main'`, `Merge tag 'v1'`, or after a pull
+ * `Merge branch 'main' of <url>`, which becomes `origin/main` when a remote has that URL.
+ */
+export async function parseMergeSource(root: string, message: string): Promise<string | null> {
+  const m = /^Merge (?:remote-tracking )?(?:branch|tag) '([^']+)'(?: of (\S+))?/.exec(message.split('\n')[0])
+  if (!m) {
+    return null
+  }
+  const [, name, url] = m
+  if (!url) {
+    return name
+  }
+  const remotes = await git(root, ['remote', '-v'])
+  for (const line of remotes.split('\n')) {
+    const [remote, remoteUrl, kind] = line.split(/\s+/)
+    if (remoteUrl === url && kind === '(fetch)') {
+      return `${remote}/${name}`
+    }
+  }
+  return null
+}
+
+/**
+ * The ref a rebase was started onto, as the user typed it: the reflog keeps
+ * `rebase (start): checkout main`. `pull --rebase` records a bare sha there, so
+ * then the name comes from the refs pointing at `onto`, the branch's upstream first.
+ */
+async function rebaseOntoName(root: string, onto: string, branch: string | null): Promise<string | null> {
+  try {
+    const reflog = await git(root, ['reflog', '-n', '100', '--format=%gs', 'HEAD', '--'])
+    for (const line of reflog.split('\n')) {
+      const m = /\(start\): checkout (.+)$/.exec(line)
+      if (!m) {
+        continue
+      }
+      const arg = m[1].trim()
+      if (!/^[0-9a-f]{7,64}$/.test(arg)) {
+        const sha = (await git(root, ['rev-parse', '--verify', '--quiet', `${arg}^{commit}`], { okExitCodes: [0, 1] })).trim()
+        if (sha === onto) {
+          return arg
+        }
+      }
+      break
+    }
+  } catch {
+    // No reflog (core.logAllRefUpdates off): fall back to the refs.
+  }
+  return nameCommit(root, onto, await upstreamOf(root, branch))
+}
+
+async function rebaseState(root: string, dir: string, backend: 'merge' | 'apply', rebaseHead: string | null): Promise<OperationState> {
+  const read = (name: string) => readTrimmed(path.join(dir, name))
+  const headName = await read('head-name')
+  const branch = headName?.startsWith('refs/heads/') ? headName.slice('refs/heads/'.length) : null
+  const onto = await read('onto')
+
+  // The commit of yours being replayed: git writes REBASE_HEAD when it stops on it.
+  const replaying = rebaseHead ?? (await read(backend === 'merge' ? 'stopped-sha' : 'original-commit'))
+  const yours = replaying ? await conflictSide(root, replaying, branch, 3) : null
+
+  let incoming: ConflictSide | null = null
+  if (onto) {
+    incoming = await conflictSide(root, onto, await rebaseOntoName(root, onto, branch), 2)
+    if (incoming) {
+      try {
+        incoming.replayed = Number((await git(root, ['rev-list', '--count', `${onto}..HEAD`])).trim()) || 0
+      } catch {
+        incoming.replayed = 0
+      }
+    }
+  }
+
+  const [current, total] = await Promise.all(backend === 'merge' ? [read('msgnum'), read('end')] : [read('next'), read('last')])
+  const progress = current && total && Number(total) > 0 ? { current: Number(current), total: Number(total) } : undefined
+  return { kind: 'rebase', yours, incoming, progress }
+}
+
+/**
+ * The merge, rebase, cherry-pick or revert waiting for the user, with both sides
+ * named after where they come from. In a merge, cherry-pick or revert your work is
+ * HEAD (stage 2, VS Code's Current); in a rebase the sides swap: HEAD is the branch
+ * rebased onto, and your commit being replayed is stage 3 (Incoming).
+ */
+export async function getOperation(root: string): Promise<OperationState | null> {
+  const paths = await gitPaths(root, [
+    'rebase-merge',
+    'rebase-apply',
+    'REBASE_HEAD',
+    'MERGE_HEAD',
+    'MERGE_MSG',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+  ] as const)
+  const rebaseHead = firstLine(await readTrimmed(paths.REBASE_HEAD))
+
+  // A rebase comes first: replaying a merge (--rebase-merges) writes MERGE_HEAD too.
+  if (await isDirectory(paths['rebase-merge'])) {
+    return rebaseState(root, paths['rebase-merge'], 'merge', rebaseHead)
+  }
+  // rebase-apply also holds `git am` sessions, which are not rebases.
+  if ((await isDirectory(paths['rebase-apply'])) && (await readTrimmed(path.join(paths['rebase-apply'], 'rebasing'))) !== null) {
+    return rebaseState(root, paths['rebase-apply'], 'apply', rebaseHead)
+  }
+
+  const branch = await getCurrentBranch(root)
+  const head = () => conflictSide(root, 'HEAD', branch, 2)
+
+  const mergeHead = firstLine(await readTrimmed(paths.MERGE_HEAD))
+  if (mergeHead) {
+    const message = await readTrimmed(paths.MERGE_MSG)
+    const name = (message && (await parseMergeSource(root, message))) || (await nameCommit(root, mergeHead, await upstreamOf(root, branch)))
+    return { kind: 'merge', yours: await head(), incoming: await conflictSide(root, mergeHead, name, 3) }
+  }
+  for (const [kind, file] of [
+    ['cherry-pick', paths.CHERRY_PICK_HEAD],
+    ['revert', paths.REVERT_HEAD],
+  ] as const) {
+    const sha = firstLine(await readTrimmed(file))
+    if (sha) {
+      return { kind, yours: await head(), incoming: await conflictSide(root, sha, await nameCommit(root, sha), 3) }
+    }
+  }
+  return null
+}
+
+/** A line starting a conflict block (`<<<<<<< HEAD`) or ending one (`>>>>>>> main`). */
+const ConflictMarker = /^(?:<{7}|>{7})(?![<>])/m
+
+/** Stages a conflicted file as resolved; refuses while it still has conflict markers. */
+export async function markResolved(root: string, filePath: string): Promise<void> {
+  let text: string | null
+  try {
+    text = await fs.readFile(path.join(root, filePath), 'utf8')
+  } catch {
+    // Deleted while resolving: `add -A` records the deletion.
+    text = null
+  }
+  if (text !== null && ConflictMarker.test(text)) {
+    throw new Error(`${filePath} still has conflict markers (<<<<<<< or >>>>>>>). Resolve every block before marking it as resolved.`)
+  }
+  await git(root, ['add', '-A', '--', filePath])
+}
+
+/** `git <kind> --continue`, keeping the message git prepared instead of opening an editor. */
+export async function continueOperation(root: string, kind: OperationKind): Promise<void> {
+  await git(root, [kind, '--continue'], { env: { GIT_EDITOR: ':' } })
+}
+
+export async function abortOperation(root: string, kind: OperationKind): Promise<void> {
+  await git(root, [kind, '--abort'])
 }

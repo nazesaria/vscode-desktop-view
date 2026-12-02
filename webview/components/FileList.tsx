@@ -25,6 +25,8 @@ interface FileListProps {
   /** Enables Ctrl/Shift multi-selection. */
   selectedPaths?: ReadonlyArray<string>
   onMultiSelect?: (files: ChangedFile[], focus: ChangedFile) => void
+  /** Buttons at the end of a row, such as a conflicted file's "Mark as resolved". */
+  rowActions?: (file: ChangedFile) => React.ReactNode
 }
 
 export function Checkbox(props: { state: CheckState; onToggle: () => void; title: string }) {
@@ -102,7 +104,8 @@ export function FileList(props: FileListProps) {
               <Checkbox state={checks.stateOf(f)} onToggle={() => checks.onToggle(f)} title="Include in the commit" />
             ) : null}
             <PathLabel file={f} />
-            <StatusIcon status={f.status} />
+            {props.rowActions?.(f)}
+            <StatusIcon status={f.status} conflict={f.conflict} />
           </>
         )}
       />

@@ -16,6 +16,7 @@ import {
   RevisionScheme,
   revisionContentProvider,
   renameBranchInteractive,
+  stashAllInteractive,
   ViewType,
 } from './panel'
 import { ChangedFile, DiffSource } from './protocol'
@@ -140,6 +141,11 @@ export async function activate(context: vscode.ExtensionContext) {
   const repoRoot = (node?: RepositoryNode) => (node?.kind === 'repo' ? node.root : undefined)
   command('desktopView.repository.setAlias', (node?: RepositoryNode) => repoRoot(node) && profiles.setAliasInteractive(repoRoot(node)!))
   command('desktopView.repository.removeAlias', (node?: RepositoryNode) => repoRoot(node) && profiles.removeAlias(repoRoot(node)!))
+  command('desktopView.ctx.stashAll', async (a: WebviewContextArgs) => {
+    if (a.root && (await stashAllInteractive(a.root))) {
+      DesktopViewPanel.refresh(a.root)
+    }
+  })
   command('desktopView.ctx.setAlias', (a: WebviewContextArgs) => a.root && profiles.setAliasInteractive(a.root))
   command('desktopView.ctx.removeAlias', (a: WebviewContextArgs) => a.root && profiles.removeAlias(a.root))
   const moveBy = (delta: -1 | 1) => (node?: RepositoryNode) =>

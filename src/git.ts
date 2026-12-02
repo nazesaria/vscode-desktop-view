@@ -818,6 +818,9 @@ async function getUndoableCommit(root: string): Promise<SyncStatus['undoable']> 
 // Stash
 
 const PullStashMessage = 'Desktop View: stashed before pull'
+/** "Stash All Changes". Like GitHub Desktop, one Desktop View stash is kept per branch. */
+const StashMessage = 'Desktop View: stashed changes'
+const StashMessages = [StashMessage, PullStashMessage]
 
 /** Whether a failed pull would go through once the local changes are out of the way. */
 export function isBlockedByLocalChanges(error: string): boolean {
@@ -831,7 +834,7 @@ export interface PullStash {
   date: number
 }
 
-/** Parses `git stash list --format=%gs%x1f%ct`, keeping only the stashes made by "Stash and Pull". */
+/** Parses `git stash list --format=%gs%x1f%ct`, keeping only the stashes made by Desktop View. */
 export function parsePullStashes(output: string): PullStash[] {
   const stashes: PullStash[] = []
   output
@@ -839,15 +842,16 @@ export function parsePullStashes(output: string): PullStash[] {
     .filter(Boolean)
     .forEach((line, index) => {
       const [subject, date] = line.split('\x1f')
-      if (subject.endsWith(`: ${PullStashMessage}`) && subject.startsWith('On ')) {
-        stashes.push({ index, branch: subject.slice(3, -PullStashMessage.length - 2), date: Number(date) * 1000 })
+      const message = StashMessages.find(m => subject.endsWith(`: ${m}`))
+      if (message && subject.startsWith('On ')) {
+        stashes.push({ index, branch: subject.slice(3, -message.length - 2), date: Number(date) * 1000 })
       }
     })
   return stashes
 }
 
-/** The newest "Stash and Pull" stash of the current branch. */
-async function findPullStash(root: string): Promise<PullStash | null> {
+/** The newest Desktop View stash of the current branch ("Stash All Changes" or "Stash and Pull"). */
+export async function findPullStash(root: string): Promise<PullStash | null> {
   const branch = await getCurrentBranch(root)
   const output = await git(root, ['stash', 'list', '--format=%gs%x1f%ct'])
   return parsePullStashes(output).find(s => s.branch === branch) ?? null
@@ -857,6 +861,25 @@ async function findPullStash(root: string): Promise<PullStash | null> {
 export async function stashForPull(root: string): Promise<void> {
   // With --literal-pathspecs, git saves untracked files but fails to remove them.
   await git(root, ['stash', 'push', '--include-untracked', '-m', PullStashMessage], { magicPathspecs: true })
+}
+
+/**
+ * "Stash All Changes": saves tracked and untracked changes. The branch's previous
+ * Desktop View stash, if any, is dropped once the new one is saved.
+ */
+export async function stashAllChanges(root: string): Promise<void> {
+  if ((await getWorkingChanges(root)).length === 0) {
+    throw new Error('There are no changes to stash.')
+  }
+  const previous = await findPullStash(root)
+  const count = async () => (await git(root, ['stash', 'list', '--format=%gs'])).split('\n').filter(Boolean).length
+  const before = await count()
+  // With --literal-pathspecs, git saves untracked files but fails to remove them.
+  await git(root, ['stash', 'push', '--include-untracked', '-m', StashMessage], { magicPathspecs: true })
+  if (previous && (await count()) === before + 1) {
+    // The new stash went on top, so the previous one moved down by one.
+    await git(root, ['stash', 'drop', '--quiet', `stash@{${previous.index + 1}}`])
+  }
 }
 
 async function runOnPullStash(root: string, command: 'pop' | 'drop'): Promise<void> {

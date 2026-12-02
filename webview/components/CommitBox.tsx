@@ -69,8 +69,8 @@ export function StashBar(props: { date: number; onRestore: () => void; onDiscard
   return (
     <div className="undo-bar">
       <div className="undo-text">
-        <span className="undo-label">Stashed: {relativeTime(props.date)}</span>
-        <span className="ellipsis">Changes saved before pull</span>
+        <span className="undo-label">Stashed changes: {relativeTime(props.date)}</span>
+        <span className="ellipsis">Restore them on this branch, or discard them</span>
       </div>
       <button className="secondary-button" onClick={props.onRestore}>
         Restore

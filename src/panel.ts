@@ -36,6 +36,8 @@ import {
   markResolved,
   mergeBase,
   stageResolvedConflicts,
+  stashAllChanges,
+  findPullStash,
   renameBranch,
   restoreToHead,
   undoLastCommit,
@@ -112,6 +114,15 @@ export class DesktopViewPanel implements vscode.Disposable {
     for (const panel of DesktopViewPanel.panels) {
       if (panel.root === root) {
         panel.post({ type: 'branchList', branches: await listBranches(root) })
+      }
+    }
+  }
+
+  /** Reloads the changes, stash bar and history of the panels showing `root`. */
+  static refresh(root: string) {
+    for (const panel of DesktopViewPanel.panels) {
+      if (panel.root === root) {
+        panel.scheduleRefresh()
       }
     }
   }
@@ -885,6 +896,38 @@ export function openTerminal(root: string, name: string) {
     terminals.set(root, terminal)
   }
   terminal.show()
+}
+
+/**
+ * "Stash All Changes", like GitHub Desktop: one stash per branch, restored or discarded
+ * from the Changes tab. Replacing the branch's previous one is confirmed first.
+ */
+export async function stashAllInteractive(root: string): Promise<boolean> {
+  if (await getOperation(root)) {
+    void vscode.window.showWarningMessage('Finish or abort the merge or rebase in progress before stashing.')
+    return false
+  }
+  const previous = await findPullStash(root)
+  if (previous) {
+    const choice = await vscode.window.showWarningMessage(
+      'Overwrite the stashed changes?',
+      {
+        modal: true,
+        detail: `${previous.branch} already has stashed changes. Only one stash per branch is kept: the current changes replace it, and the old ones are lost.`,
+      },
+      'Overwrite'
+    )
+    if (choice !== 'Overwrite') {
+      return false
+    }
+  }
+  try {
+    await stashAllChanges(root)
+  } catch (e) {
+    void vscode.window.showErrorMessage(gitErrorText(e))
+    return false
+  }
+  return true
 }
 
 /** Reverts the selected lines of a file after confirmation. Returns whether it did. */

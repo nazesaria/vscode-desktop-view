@@ -233,6 +233,11 @@
         "command": "desktopView.profile.moveDown",
         "title": "Move Down",
         "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.ctx.stashAll",
+        "title": "Stash All Changes...",
+        "category": "Desktop View"
       }
     ],
     "menus": {
@@ -382,6 +387,10 @@
         {
           "command": "desktopView.profile.moveDown",
           "when": "false"
+        },
+        {
+          "command": "desktopView.ctx.stashAll",
+          "when": "false"
         }
       ],
       "webview/context": [
@@ -479,6 +488,11 @@
           "command": "desktopView.ctx.removeAlias",
           "when": "webviewId == desktopView && webviewSection == repository && desktopViewAliased",
           "group": "1_edit@2"
+        },
+        {
+          "command": "desktopView.ctx.stashAll",
+          "when": "webviewId == desktopView && (webviewSection == changesHeader || webviewSection == file && desktopViewWorking)",
+          "group": "2_stash@1"
         }
       ],
       "view/item/context": [

@@ -11,6 +11,7 @@ import {
   isBlockedByLocalChanges,
   parsePullStashes,
   restorePullStash,
+  stashAllChanges,
   stashForPull,
 } from '../src/git'
 
@@ -95,4 +96,29 @@ test('stashes of another branch are not offered here', async () => {
   await assert.rejects(restorePullStash(repo), /no stashed changes/)
   run('checkout', '-q', 'main')
   assert.ok((await getSyncStatus(repo)).stashedAt)
+})
+
+test('Stash All Changes keeps one stash per branch, and restores like the pull stash', async () => {
+  await assert.rejects(stashAllChanges(repo), /no changes to stash/)
+  const committed = readFileSync(join(repo, 'a.txt'), 'utf8')
+  // Someone else's stash stays put.
+  writeFileSync(join(repo, 'mine.txt'), 'mine\n')
+  run('stash', 'push', '-q', '--include-untracked', '-m', 'my own')
+
+  writeFileSync(join(repo, 'a.txt'), 'first\n')
+  await stashAllChanges(repo)
+  assert.equal(readFileSync(join(repo, 'a.txt'), 'utf8'), committed)
+  assert.ok((await getSyncStatus(repo)).stashedAt)
+
+  writeFileSync(join(repo, 'd.txt'), 'second\n')
+  await stashAllChanges(repo)
+  const subjects = run('stash', 'list', '--format=%gs').trim().split('\n')
+  assert.deepEqual(subjects, ['On main: Desktop View: stashed changes', 'On main: my own'])
+
+  await restorePullStash(repo)
+  assert.equal(readFileSync(join(repo, 'd.txt'), 'utf8'), 'second\n')
+  assert.equal(readFileSync(join(repo, 'a.txt'), 'utf8'), committed, 'the first stash was replaced')
+  assert.deepEqual(run('stash', 'list', '--format=%gs').trim().split('\n'), ['On main: my own'])
+  rmSync(join(repo, 'd.txt'))
+  run('stash', 'drop', '-q')
 })

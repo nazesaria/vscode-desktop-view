@@ -2,7 +2,10 @@
 
 export interface RepoInfo {
   root: string
+  /** The folder's name. */
   name: string
+  /** Name chosen by the user, shown instead of `name`. */
+  alias?: string
   /** Parent folder(s) telling this repository apart from others with the same name. */
   qualifier?: string
   branch: string | null
@@ -178,10 +181,22 @@ export interface CommitEntry {
   patch?: string
 }
 
+/** The "Current repository" list: the workspace's repositories, or a profile's. */
+export interface RepoList {
+  repos: RepoInfo[]
+  current: RepoInfo
+  /** The profile listed, or null for the workspace. */
+  profile: string | null
+  /** Every profile, for the selector. */
+  profiles: string[]
+}
+
 export type WebviewToHost =
   | { type: 'ready' }
   | { type: 'switchRepo'; root: string }
   | { type: 'openRepoInNewTab'; root: string }
+  /** Lists a profile's repositories (null: the workspace's) in "Current repository". */
+  | { type: 'switchProfile'; profile: string | null }
   | { type: 'loadHistory'; skip: number; compare?: { branch: string; mode: BranchCompareMode } }
   | { type: 'loadBranches' }
   | { type: 'loadCommitFiles'; sha: string; oldestSha?: string }
@@ -219,8 +234,8 @@ export type WebviewToHost =
   | { type: 'copy'; text: string }
 
 export type HostToWebview =
-  | { type: 'init'; repos: RepoInfo[]; current: RepoInfo; pageSize: number }
-  | { type: 'repos'; repos: RepoInfo[]; current: RepoInfo }
+  | ({ type: 'init'; pageSize: number } & RepoList)
+  | ({ type: 'repos' } & RepoList)
   | { type: 'history'; skip: number; commits: CommitSummary[]; hasMore: boolean; compareKey: string }
   | { type: 'branches'; branches: string[]; current: string | null }
   | { type: 'branchList'; branches: BranchInfo[] }

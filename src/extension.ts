@@ -20,7 +20,8 @@ import {
 } from './panel'
 import { ChangedFile, DiffSource } from './protocol'
 import { repositoryQualifiers } from './repo-names'
-import { RepositoriesViewId, RepositoryTree } from './repo-tree'
+import { ProfileStore } from './profiles'
+import { OpenRepositoryCommand, RepositoriesViewId, RepositoryNode, RepositoryTree } from './repo-tree'
 import { RepoRegistry } from './repos'
 
 /** Payload attached to list items through `data-vscode-context` in the webview. */
@@ -38,9 +39,10 @@ interface WebviewContextArgs {
 
 export async function activate(context: vscode.ExtensionContext) {
   const repos = new RepoRegistry()
+  const profiles = new ProfileStore(repos)
   const github = new GitHubClient(context)
-  context.subscriptions.push(repos)
-  const deps: PanelDeps = { extensionUri: context.extensionUri, repos, github }
+  context.subscriptions.push(repos, profiles)
+  const deps: PanelDeps = { extensionUri: context.extensionUri, repos, profiles, github }
 
   // Register the serializer before anything async so restored tabs are not lost.
   let ready: Promise<void> | undefined
@@ -49,7 +51,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerWebviewPanelSerializer(ViewType, {
       async deserializeWebviewPanel(panel, state) {
         await whenReady()
-        DesktopViewPanel.revive(deps, panel, state as { root?: string } | undefined)
+        await DesktopViewPanel.revive(deps, panel, state as { root?: string; profile?: string | null } | undefined)
       },
     })
   )
@@ -68,7 +70,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const active = repos.activeRoot
     const qualifiers = repositoryQualifiers(roots)
     const items = roots.map(root => ({
-      label: path.basename(root),
+      label: repos.displayName(root),
       description: [qualifiers.get(root), root === active ? 'active editor' : undefined].filter(Boolean).join(' · ') || undefined,
       detail: root,
       root,
@@ -102,8 +104,13 @@ export async function activate(context: vscode.ExtensionContext) {
   command('desktopView.signInGitHub', () => github.refreshSession(true))
 
   // Activity bar icon. A container can't run a command by itself: it must show a view.
-  const repositoryTree = new RepositoryTree(repos)
-  const repositoryView = vscode.window.createTreeView(RepositoriesViewId, { treeDataProvider: repositoryTree })
+  const repositoryTree = new RepositoryTree(repos, profiles)
+  const repositoryView = vscode.window.createTreeView(RepositoriesViewId, {
+    treeDataProvider: repositoryTree,
+    // Drag repositories to reorder a profile, or onto another profile to add them.
+    dragAndDropController: repositoryTree,
+    canSelectMany: true,
+  })
   context.subscriptions.push(
     repositoryTree,
     repositoryView,
@@ -111,7 +118,41 @@ export async function activate(context: vscode.ExtensionContext) {
   )
   command('desktopView.refreshRepositories', async () => {
     await repos.rescan()
+    profiles.rescan()
     repositoryTree.refresh()
+  })
+  command(OpenRepositoryCommand, (root: string, profile: string | null) => DesktopViewPanel.open(deps, root, profile ?? null))
+
+  // Profiles: named sets of repositories from anywhere, kept in the user settings.
+  command('desktopView.newProfile', async () => {
+    const name = await profiles.createInteractive()
+    if (name) {
+      // Reveal the new profile so its repositories are in view.
+      await repositoryView.reveal({ kind: 'scope', profile: name }, { expand: true }).then(undefined, () => undefined)
+    }
+  })
+  const onProfile = (fn: (name: string) => unknown) => (node?: RepositoryNode) =>
+    node?.kind === 'scope' && node.profile !== null ? fn(node.profile) : undefined
+  command('desktopView.profile.add', onProfile(name => profiles.addInteractive(name)))
+  command('desktopView.profile.rename', onProfile(name => profiles.renameInteractive(name)))
+  command('desktopView.profile.delete', onProfile(name => profiles.deleteInteractive(name)))
+  command('desktopView.profile.removeFolder', onProfile(name => profiles.removeFolderInteractive(name)))
+  const repoRoot = (node?: RepositoryNode) => (node?.kind === 'repo' ? node.root : undefined)
+  command('desktopView.repository.setAlias', (node?: RepositoryNode) => repoRoot(node) && profiles.setAliasInteractive(repoRoot(node)!))
+  command('desktopView.repository.removeAlias', (node?: RepositoryNode) => repoRoot(node) && profiles.removeAlias(repoRoot(node)!))
+  command('desktopView.ctx.setAlias', (a: WebviewContextArgs) => a.root && profiles.setAliasInteractive(a.root))
+  command('desktopView.ctx.removeAlias', (a: WebviewContextArgs) => a.root && profiles.removeAlias(a.root))
+  const moveBy = (delta: -1 | 1) => (node?: RepositoryNode) =>
+    node?.kind === 'repo' && node.profile !== null ? profiles.moveBy(node.profile, node.root, delta) : undefined
+  command('desktopView.profile.moveUp', moveBy(-1))
+  command('desktopView.profile.moveDown', moveBy(1))
+  command('desktopView.profile.remove', (node?: RepositoryNode) => {
+    if (node?.kind === 'folder') {
+      return profiles.remove(node.profile, 'folders', node.entry)
+    }
+    if (node?.kind === 'repo' && node.profile !== null) {
+      return profiles.removeRepository(node.profile, node.root)
+    }
   })
 
   // Context menu entries contributed to `webview/context`.

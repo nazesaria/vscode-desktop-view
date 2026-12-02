@@ -79,6 +79,8 @@ export function App() {
 
   const [repos, setRepos] = useState<RepoInfo[]>([])
   const [repo, setRepo] = useState<RepoInfo | null>(null)
+  const [profile, setProfile] = useState<string | null>(null)
+  const [profiles, setProfiles] = useState<string[]>([])
   const [tab, setTabState] = useState<Tab>(persisted.tab ?? 'history')
   const [sidebarWidth, setSidebarWidth] = useState(persisted.sidebarWidth ?? 300)
   const [filesWidth, setFilesWidth] = useState(persisted.filesWidth ?? 260)
@@ -254,7 +256,9 @@ export function App() {
           setFailure(null)
           setRepos(m.repos)
           setRepo(m.current)
-          saveState({ root: m.current.root })
+          setProfile(m.profile)
+          setProfiles(m.profiles)
+          saveState({ root: m.current.root, profile: m.profile })
           post({ type: 'loadChanges' })
           loadHistory(0, null)
           if (m.current.github && live.current.tab === 'prs') {
@@ -264,6 +268,9 @@ export function App() {
         case 'repos':
           setRepos(m.repos)
           setRepo(m.current)
+          setProfile(m.profile)
+          setProfiles(m.profiles)
+          saveState({ profile: m.profile })
           return
         case 'changes':
           // Conflicted files first: they block the operation.
@@ -851,6 +858,8 @@ export function App() {
       <Toolbar
         repos={repos}
         current={repo}
+        profile={profile}
+        profiles={profiles}
         onRefresh={refresh}
         branches={branchList}
         sync={syncStatus}

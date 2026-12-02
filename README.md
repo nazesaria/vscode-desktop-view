@@ -43,6 +43,23 @@ Each repository opens in its own editor tab. Open one with:
 
 Inside a tab, the "Current repository" dropdown switches repository (Ctrl+Click or the split icon opens it in a new tab).
 
+## Profiles
+
+A profile is a named set of repositories from anywhere on disk, available in every workspace.
+Create one with **+** in the Repositories view, then add repositories one by one, pick them from the
+current workspace, or add a folder that is scanned for repositories (ones cloned there later show up
+on their own). The view then groups the workspace's repositories and each profile's; a tab opened
+from a profile lists that profile's repositories in its "Current repository" dropdown, which also
+switches between the workspace and the profiles.
+
+Right-click a repository, in the view or the dropdown, to **Set Alias...**: a name shown instead
+of its folder name, everywhere (`desktopView.repositoryAliases`).
+
+Profiles are kept in the user setting `desktopView.profiles`, with paths under the home folder
+written as `~/…`, so Settings Sync carries them to other machines. Repositories not cloned on this
+machine are marked "not found". Repositories outside the workspace are not tracked by VS Code's
+git extension, so pull and push run git directly, with git's own credentials.
+
 ## Interaction
 
 - Arrow keys / Home / End / PageUp / PageDown move through any list; Enter or double-click on a file opens the diff in VS Code's editor.

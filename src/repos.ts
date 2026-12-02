@@ -1,8 +1,10 @@
 import { promises as fs } from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import * as vscode from 'vscode'
 import { getCurrentBranch, getGitHubRepo, git, setGitPath } from './git'
 import { RepoInfo } from './protocol'
+import { expandHome, parseAliases } from './profile-config'
 import { repositoryQualifiers } from './repo-names'
 
 // Minimal slice of the built-in git extension API (extensions/git/src/api/git.d.ts).
@@ -31,7 +33,7 @@ interface GitAPI {
  * One spelling per repository root: VS Code's (on Windows `rev-parse` prints
  * `C:/x` while the git extension's URIs give `c:\x`).
  */
-function normalizeRoot(p: string): string {
+export function normalizeRoot(p: string): string {
   return vscode.Uri.file(path.resolve(p)).fsPath
 }
 
@@ -51,6 +53,8 @@ export class RepoRegistry implements vscode.Disposable {
   private readonly repoListeners = new Map<string, vscode.Disposable>()
   private readonly fallbackRoots = new Set<string>()
   private readonly githubCache = new Map<string, Promise<RepoInfo['github']>>()
+  /** Repositories of the profiles (outside the workspace too), for rootOf. */
+  private profileRoots: ReadonlyArray<string> = []
 
   private readonly onDidChangeReposEmitter = new vscode.EventEmitter<void>()
   readonly onDidChangeRepos = this.onDidChangeReposEmitter.event
@@ -83,6 +87,11 @@ export class RepoRegistry implements vscode.Disposable {
 
     await this.scanWorkspaceFolders()
     this.disposables.push(
+      vscode.workspace.onDidChangeConfiguration(e => {
+        if (e.affectsConfiguration('desktopView.repositoryAliases')) {
+          this.onDidChangeReposEmitter.fire()
+        }
+      }),
       vscode.workspace.onDidChangeWorkspaceFolders(async () => {
         await this.scanWorkspaceFolders()
         this.onDidChangeReposEmitter.fire()
@@ -165,9 +174,39 @@ export class RepoRegistry implements vscode.Disposable {
     if (uri.scheme !== 'file') {
       return undefined
     }
-    return this.roots
+    return [...this.roots, ...this.profileRoots]
       .filter(r => sameFsPath(uri.fsPath, r) || sameFsPath(uri.fsPath.slice(0, r.length + 1), r + path.sep))
       .sort((a, b) => b.length - a.length)[0]
+  }
+
+  /** The alias the user gave the repository, if any (`desktopView.repositoryAliases`). */
+  aliasOf(root: string): string | undefined {
+    const aliases = parseAliases(vscode.workspace.getConfiguration('desktopView').get('repositoryAliases'))
+    const home = os.homedir()
+    for (const [entry, alias] of Object.entries(aliases)) {
+      if (sameFsPath(normalizeRoot(expandHome(entry, home)), root)) {
+        return alias
+      }
+    }
+    return undefined
+  }
+
+  /** The alias, else the folder name. */
+  displayName(root: string): string {
+    return this.aliasOf(root) ?? path.basename(root)
+  }
+
+  setProfileRoots(roots: ReadonlyArray<string>) {
+    this.profileRoots = roots
+  }
+
+  /** Ignored folders and depth for scanning a folder for repositories, as for the workspace. */
+  scanOptions(): { depth: number; ignored: Set<string> } {
+    const gitConfig = vscode.workspace.getConfiguration('git')
+    return {
+      depth: Math.max(0, vscode.workspace.getConfiguration('desktopView').get<number>('repositoryScanDepth', 4)),
+      ignored: new Set(['node_modules', ...gitConfig.get<string[]>('repositoryScanIgnoredFolders', [])]),
+    }
   }
 
   /** The built-in git extension's repository, whose remote operations use VS Code's credentials. */
@@ -188,6 +227,7 @@ export class RepoRegistry implements vscode.Disposable {
     return {
       root,
       name: path.basename(root),
+      alias: this.aliasOf(root),
       qualifier: repositoryQualifiers(this.roots).get(root),
       branch: await getCurrentBranch(root),
       github: await github,
@@ -196,6 +236,12 @@ export class RepoRegistry implements vscode.Disposable {
 
   async describeAll(): Promise<RepoInfo[]> {
     return Promise.all(this.roots.map(r => this.describe(r)))
+  }
+
+  /** Describes a list of repositories, told apart from each other (not from the workspace's). */
+  async describeMany(roots: ReadonlyArray<string>): Promise<RepoInfo[]> {
+    const qualifiers = repositoryQualifiers([...roots])
+    return Promise.all(roots.map(async r => ({ ...(await this.describe(r)), qualifier: qualifiers.get(r) })))
   }
 
   toGitUri(uri: vscode.Uri, ref: string): vscode.Uri | undefined {
@@ -215,7 +261,7 @@ export class RepoRegistry implements vscode.Disposable {
  * ignored folders are skipped, and so are the insides of a repository found
  * below the starting folder (its submodules are the git extension's business).
  */
-async function findRepositories(dir: string, depth: number, ignored: Set<string>, found: Set<string>) {
+export async function findRepositories(dir: string, depth: number, ignored: Set<string>, found: Set<string>) {
   if (depth <= 0) {
     return
   }
@@ -241,7 +287,7 @@ async function findRepositories(dir: string, depth: number, ignored: Set<string>
 }
 
 /** A `.git` folder, or a `.git` file for worktrees and submodules. */
-async function isRepositoryRoot(dir: string): Promise<boolean> {
+export async function isRepositoryRoot(dir: string): Promise<boolean> {
   try {
     await fs.stat(path.join(dir, '.git'))
     return true

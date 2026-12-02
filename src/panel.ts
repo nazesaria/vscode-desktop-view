@@ -48,10 +48,12 @@ import {
   HostToWebview,
   OperationKind,
   RepoInfo,
+  RepoList,
   SyncAction,
   SyncStatus,
   WebviewToHost,
 } from './protocol'
+import { ProfileStore } from './profiles'
 import { repositoryQualifiers } from './repo-names'
 import { RepoRegistry } from './repos'
 
@@ -60,40 +62,49 @@ export const ViewType = 'desktopView'
 export interface PanelDeps {
   extensionUri: vscode.Uri
   repos: RepoRegistry
+  profiles: ProfileStore
   github: GitHubClient
 }
 
 interface PersistedState {
   root?: string
+  profile?: string | null
 }
 
 /** One editor tab showing one repository. */
 export class DesktopViewPanel implements vscode.Disposable {
   private static readonly panels = new Set<DesktopViewPanel>()
 
-  static open(deps: PanelDeps, root: string) {
+  /** Opens `root`'s tab, listing `profile`'s repositories (null: the workspace's) in its dropdown. */
+  static open(deps: PanelDeps, root: string, profile: string | null = null) {
     const existing = [...DesktopViewPanel.panels].find(p => p.root === root)
     if (existing) {
+      if (existing.profile !== profile) {
+        existing.profile = profile
+        void existing.sendRepos()
+      }
       existing.panel.reveal()
       return
     }
-    const panel = vscode.window.createWebviewPanel(ViewType, path.basename(root), vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel(ViewType, deps.repos.displayName(root), vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
       // Ctrl+F inside the tab.
       enableFindWidget: true,
       localResourceRoots: [vscode.Uri.joinPath(deps.extensionUri, 'dist')],
     })
-    new DesktopViewPanel(panel, deps, root)
+    new DesktopViewPanel(panel, deps, root, profile)
   }
 
-  static revive(deps: PanelDeps, panel: vscode.WebviewPanel, state: PersistedState | undefined) {
-    const root = state?.root && deps.repos.roots.includes(state.root) ? state.root : deps.repos.activeRoot
+  static async revive(deps: PanelDeps, panel: vscode.WebviewPanel, state: PersistedState | undefined) {
+    const profile = state?.profile && deps.profiles.has(state.profile) ? state.profile : null
+    const known = profile ? await deps.profiles.roots(profile) : deps.repos.roots
+    const root = state?.root && known.includes(state.root) ? state.root : deps.repos.activeRoot
     if (!root) {
       panel.webview.html = '<body>No git repository in this workspace.</body>'
       return
     }
-    new DesktopViewPanel(panel, deps, root)
+    new DesktopViewPanel(panel, deps, root, profile)
   }
 
   /** Sends a fresh branch list to the panels showing `root`, after a rename or delete. */
@@ -122,7 +133,8 @@ export class DesktopViewPanel implements vscode.Disposable {
   private constructor(
     private readonly panel: vscode.WebviewPanel,
     private readonly deps: PanelDeps,
-    private root: string
+    private root: string,
+    private profile: string | null = null
   ) {
     DesktopViewPanel.panels.add(this)
     panel.iconPath = vscode.Uri.joinPath(deps.extensionUri, 'dist', 'icon.svg')
@@ -137,6 +149,7 @@ export class DesktopViewPanel implements vscode.Disposable {
       panel.onDidDispose(() => this.dispose()),
       panel.webview.onDidReceiveMessage((m: WebviewToHost) => this.handle(m)),
       deps.repos.onDidChangeRepos(() => this.sendRepos()),
+      deps.profiles.onDidChange(() => this.sendRepos()),
       deps.repos.onDidChangeRepoState(root => {
         if (root === this.root) {
           this.scheduleRefresh()
@@ -210,6 +223,10 @@ export class DesktopViewPanel implements vscode.Disposable {
   }
 
   private displayName() {
+    const alias = this.deps.repos.aliasOf(this.root)
+    if (alias) {
+      return alias
+    }
     const qualifier = repositoryQualifiers(this.deps.repos.roots).get(this.root)
     return qualifier ? `${path.basename(this.root)} (${qualifier})` : path.basename(this.root)
   }
@@ -268,10 +285,21 @@ export class DesktopViewPanel implements vscode.Disposable {
   }
 
   private async sendRepos() {
-    const repos = await this.deps.repos.describeAll()
-    const current = repos.find(r => r.root === this.root) ?? (await this.deps.repos.describe(this.root))
-    this.post({ type: 'repos', repos, current })
+    this.post({ type: 'repos', ...(await this.repoList()) })
     this.updateTitle()
+  }
+
+  /** The workspace's repositories, or the profile's when the tab lists one. */
+  private async repoList(): Promise<RepoList> {
+    if (this.profile !== null && !this.deps.profiles.has(this.profile)) {
+      this.profile = null // Deleted or renamed meanwhile.
+    }
+    const repos =
+      this.profile === null
+        ? await this.deps.repos.describeAll()
+        : await this.deps.repos.describeMany(await this.deps.profiles.roots(this.profile))
+    const current = repos.find(r => r.root === this.root) ?? (await this.currentRepo())
+    return { repos, current, profile: this.profile, profiles: this.deps.profiles.names }
   }
 
   private async currentRepo(): Promise<RepoInfo> {
@@ -307,11 +335,10 @@ export class DesktopViewPanel implements vscode.Disposable {
       case 'ready': {
         void this.deps.repos.rescan()
         await this.rememberHead()
-        const repos = await this.deps.repos.describeAll()
-        const current = repos.find(r => r.root === root) ?? (await this.currentRepo())
-        this.post({ type: 'init', repos, current, pageSize: this.config().pageSize })
+        const list = await this.repoList()
+        this.post({ type: 'init', ...list, pageSize: this.config().pageSize })
         await this.sendSyncStatus()
-        if (current.github) {
+        if (list.current.github) {
           await this.deps.github.refreshSession(false)
         }
         this.post({ type: 'githubAuth', signedIn: this.deps.github.signedIn })
@@ -327,14 +354,16 @@ export class DesktopViewPanel implements vscode.Disposable {
         void this.watchGitDir()
         await this.rememberHead()
         this.updateTitle()
-        const repos = await this.deps.repos.describeAll()
-        const current = repos.find(r => r.root === this.root) ?? (await this.currentRepo())
-        this.post({ type: 'init', repos, current, pageSize: this.config().pageSize })
+        this.post({ type: 'init', ...(await this.repoList()), pageSize: this.config().pageSize })
         await this.sendSyncStatus()
         return
       }
       case 'openRepoInNewTab':
-        DesktopViewPanel.open(this.deps, message.root)
+        DesktopViewPanel.open(this.deps, message.root, this.profile)
+        return
+      case 'switchProfile':
+        this.profile = message.profile
+        await this.sendRepos()
         return
       case 'loadHistory': {
         const { pageSize } = this.config()

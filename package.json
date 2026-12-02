@@ -165,10 +165,83 @@
         "command": "desktopView.ctx.openFileAtRevision",
         "title": "Open File at This Version",
         "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.newProfile",
+        "title": "New Profile...",
+        "category": "Desktop View",
+        "icon": "$(add)"
+      },
+      {
+        "command": "desktopView.profile.add",
+        "title": "Add to Profile...",
+        "category": "Desktop View",
+        "icon": "$(add)"
+      },
+      {
+        "command": "desktopView.profile.rename",
+        "title": "Rename Profile...",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.profile.delete",
+        "title": "Delete Profile...",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.profile.remove",
+        "title": "Remove from Profile",
+        "category": "Desktop View",
+        "icon": "$(close)"
+      },
+      {
+        "command": "desktopView.openRepository",
+        "title": "Open in Desktop View",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.repository.setAlias",
+        "title": "Set Alias...",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.repository.removeAlias",
+        "title": "Remove Alias",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.ctx.setAlias",
+        "title": "Set Alias...",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.ctx.removeAlias",
+        "title": "Remove Alias",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.profile.removeFolder",
+        "title": "Remove Scanned Folder...",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.profile.moveUp",
+        "title": "Move Up",
+        "category": "Desktop View"
+      },
+      {
+        "command": "desktopView.profile.moveDown",
+        "title": "Move Down",
+        "category": "Desktop View"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "desktopView.newProfile",
+          "when": "view == desktopView.repositories",
+          "group": "navigation"
+        },
         {
           "command": "desktopView.refreshRepositories",
           "when": "view == desktopView.repositories",
@@ -261,6 +334,54 @@
         {
           "command": "desktopView.ctx.openFileAtRevision",
           "when": "false"
+        },
+        {
+          "command": "desktopView.profile.add",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.profile.rename",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.profile.delete",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.profile.remove",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.openRepository",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.repository.setAlias",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.repository.removeAlias",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.ctx.setAlias",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.ctx.removeAlias",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.profile.removeFolder",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.profile.moveUp",
+          "when": "false"
+        },
+        {
+          "command": "desktopView.profile.moveDown",
+          "when": "false"
         }
       ],
       "webview/context": [
@@ -348,6 +469,73 @@
           "command": "desktopView.ctx.openFileAtRevision",
           "when": "webviewId == desktopView && webviewSection == file && desktopViewRevision && !desktopViewMulti",
           "group": "2_open@2"
+        },
+        {
+          "command": "desktopView.ctx.setAlias",
+          "when": "webviewId == desktopView && webviewSection == repository",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "desktopView.ctx.removeAlias",
+          "when": "webviewId == desktopView && webviewSection == repository && desktopViewAliased",
+          "group": "1_edit@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "desktopView.profile.add",
+          "when": "view == desktopView.repositories && viewItem == desktopView.profile",
+          "group": "inline"
+        },
+        {
+          "command": "desktopView.profile.add",
+          "when": "view == desktopView.repositories && viewItem == desktopView.profile",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "desktopView.profile.rename",
+          "when": "view == desktopView.repositories && viewItem == desktopView.profile",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "desktopView.profile.delete",
+          "when": "view == desktopView.repositories && viewItem == desktopView.profile",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "desktopView.profile.remove",
+          "when": "view == desktopView.repositories && viewItem =~ /^desktopView\\.profile(Repository|Folder)(\\.aliased)?$/",
+          "group": "inline"
+        },
+        {
+          "command": "desktopView.profile.remove",
+          "when": "view == desktopView.repositories && viewItem =~ /^desktopView\\.profile(Repository|Folder)(\\.aliased)?$/",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "desktopView.repository.setAlias",
+          "when": "view == desktopView.repositories && viewItem =~ /^desktopView\\.(profileR|r)epository/",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "desktopView.repository.removeAlias",
+          "when": "view == desktopView.repositories && viewItem =~ /\\.aliased$/",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "desktopView.profile.removeFolder",
+          "when": "view == desktopView.repositories && viewItem == desktopView.profile",
+          "group": "2_delete@0"
+        },
+        {
+          "command": "desktopView.profile.moveUp",
+          "when": "view == desktopView.repositories && viewItem =~ /^desktopView\\.profileRepository/",
+          "group": "0_order@1"
+        },
+        {
+          "command": "desktopView.profile.moveDown",
+          "when": "view == desktopView.repositories && viewItem =~ /^desktopView\\.profileRepository/",
+          "group": "0_order@2"
         }
       ]
     },
@@ -394,6 +582,62 @@
           "type": "boolean",
           "default": true,
           "description": "Name the two sides of each conflict block in the editor after the branch and commit they come from, marking which one is your work, with Keep buttons. Turn off to rely on VS Code's own Current / Incoming buttons (merge-conflict.codeLens.enabled)."
+        },
+        "desktopView.profiles": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Profiles: named sets of repositories from anywhere, available in every workspace from the Repositories view and the \"Current repository\" dropdown. Paths may start with `~`. Manage them from the Repositories view, or edit here.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Shown in the Repositories view and the dropdown."
+              },
+              "repositories": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Repository folders."
+              },
+              "folders": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Folders scanned for repositories (desktopView.repositoryScanDepth levels down); repositories cloned there later show up on their own."
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Repositories found in the scanned folders that are left out of the profile."
+              },
+              "order": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Order of the repositories, set by dragging them in the Repositories view; the others follow by name."
+              }
+            }
+          }
+        },
+        "desktopView.repositoryAliases": {
+          "type": "object",
+          "default": {},
+          "scope": "application",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "markdownDescription": "Names shown instead of a repository's folder name, by repository path (`~` for the home folder). Set them with **Set Alias...** on a repository in the Repositories view or the \"Current repository\" dropdown."
         }
       }
     },

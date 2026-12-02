@@ -27,6 +27,8 @@ export function onMessage(handler: (message: HostToWebview) => void): () => void
 /** UI preferences persisted per tab; `root` is read back by the panel serializer. */
 export interface PersistedState {
   root?: string
+  /** Profile listed in "Current repository" (null: the workspace); read back by the panel serializer. */
+  profile?: string | null
   tab?: 'changes' | 'history' | 'prs'
   sidebarWidth?: number
   filesWidth?: number

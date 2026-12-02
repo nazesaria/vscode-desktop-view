@@ -30,6 +30,9 @@ function usePopover() {
 interface ToolbarProps {
   repos: RepoInfo[]
   current: RepoInfo
+  /** Whose repositories the list shows: a profile, or null for the workspace. */
+  profile: string | null
+  profiles: string[]
   onRefresh: () => void
   branches: BranchInfo[] | null
   sync: SyncStatus | null
@@ -42,7 +45,7 @@ export function Toolbar(props: ToolbarProps) {
   const [filter, setFilter] = useState('')
   const [active, setActive] = useState(0)
   const filtered = props.repos.filter(r =>
-    `${r.name} ${r.qualifier ?? ''}`.toLowerCase().includes(filter.toLowerCase())
+    `${r.alias ?? ''} ${r.name} ${r.qualifier ?? ''}`.toLowerCase().includes(filter.toLowerCase())
   )
 
   const choose = (repo: RepoInfo, newTab: boolean) => {
@@ -72,16 +75,37 @@ export function Toolbar(props: ToolbarProps) {
         <button className={`toolbar-button ${open ? 'open' : ''}`} onClick={() => setOpen(!open)}>
           <Icon name="repo" className="toolbar-icon" />
           <span className="toolbar-text">
-            <span className="toolbar-label">Current repository</span>
+            <span className="toolbar-label">Current repository{props.profile !== null ? ` · ${props.profile}` : ''}</span>
             <span className="toolbar-value">
-              {props.current.name}
-              {props.current.qualifier ? <span className="repo-qualifier"> · {props.current.qualifier}</span> : null}
+              {props.current.alias ?? props.current.name}
+              {!props.current.alias && props.current.qualifier ? (
+                <span className="repo-qualifier"> · {props.current.qualifier}</span>
+              ) : null}
             </span>
           </span>
           <Icon name={open ? 'chevron-up' : 'chevron-down'} className="toolbar-chevron" />
         </button>
         {open ? (
           <div className="popover repo-popover">
+            {props.profiles.length > 0 ? (
+              <select
+                className="profile-select"
+                aria-label="Repositories of"
+                title="List the repositories of this workspace or of a profile"
+                value={props.profile ?? ''}
+                onChange={e => {
+                  setActive(0)
+                  post({ type: 'switchProfile', profile: e.target.value === '' ? null : e.target.value })
+                }}
+              >
+                <option value="">Workspace</option>
+                {props.profiles.map(name => (
+                  <option key={name} value={name}>
+                    Profile: {name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <input
               autoFocus
               className="filter-input"
@@ -100,12 +124,19 @@ export function Toolbar(props: ToolbarProps) {
                   className={`repo-row ${repo.root === props.current.root ? 'current' : ''} ${i === active ? 'active' : ''}`}
                   onClick={e => choose(repo, e.ctrlKey || e.metaKey)}
                   onMouseEnter={() => setActive(i)}
-                  title={repo.root}
+                  title={repo.alias ? `${repo.alias} (${repo.name})\n${repo.root}` : repo.root}
+                  // Right click: Set Alias / Remove Alias.
+                  data-vscode-context={JSON.stringify({
+                    webviewSection: 'repository',
+                    root: repo.root,
+                    desktopViewAliased: repo.alias !== undefined,
+                    preventDefaultContextMenuItems: true,
+                  })}
                 >
                   <Icon name={repo.github ? 'github' : 'repo'} />
                   <span className="repo-name">
-                    {repo.name}
-                    {repo.qualifier ? <span className="repo-qualifier"> · {repo.qualifier}</span> : null}
+                    {repo.alias ?? repo.name}
+                    {!repo.alias && repo.qualifier ? <span className="repo-qualifier"> · {repo.qualifier}</span> : null}
                   </span>
                   {repo.branch ? <span className="repo-branch">{repo.branch}</span> : null}
                   {repo.root !== props.current.root ? (

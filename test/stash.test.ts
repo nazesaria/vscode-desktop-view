@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   dropPullStash,
+  getStashDiff,
+  getStashFiles,
   getSyncStatus,
   git,
   isBlockedByLocalChanges,
@@ -51,8 +53,9 @@ test('recognises errors a stash can solve', () => {
 })
 
 test('keeps the real stash position and ignores other stashes', () => {
-  const output = 'On main: my own\x1f100\nOn feature/x: Desktop View: stashed before pull\x1f200\nWIP on main: abc\x1f300\n'
-  assert.deepEqual(parsePullStashes(output), [{ index: 1, branch: 'feature/x', date: 200000 }])
+  const output =
+    'On main: my own\x1f100\x1faaa\nOn feature/x: Desktop View: stashed before pull\x1f200\x1fbbb\nWIP on main: abc\x1f300\x1fccc\n'
+  assert.deepEqual(parsePullStashes(output), [{ index: 1, branch: 'feature/x', date: 200000, sha: 'bbb' }])
 })
 
 test('a blocked pull goes through after stashing, and restore brings the changes back', async () => {
@@ -62,22 +65,22 @@ test('a blocked pull goes through after stashing, and restore brings the changes
   writeFileSync(join(repo, 'new.txt'), 'untracked\n')
 
   await assert.rejects(git(repo, ['pull', '--quiet']), (e: Error) => isBlockedByLocalChanges(e.message))
-  assert.equal((await getSyncStatus(repo)).stashedAt, null)
+  assert.equal((await getSyncStatus(repo)).stash, null)
 
   await stashForPull(repo)
   assert.ok(!existsSync(join(repo, 'new.txt')))
-  assert.ok((await getSyncStatus(repo)).stashedAt)
+  assert.ok((await getSyncStatus(repo)).stash)
   await git(repo, ['pull', '--quiet'])
   assert.equal(readFileSync(join(repo, 'a.txt'), 'utf8'), 'one\nupstream\n')
 
   // Both sides changed the same line: git keeps the stash and reports the conflict.
   await assert.rejects(restorePullStash(repo))
-  assert.ok((await getSyncStatus(repo)).stashedAt)
+  assert.ok((await getSyncStatus(repo)).stash)
   run('reset', '-q', '--hard')
   rmSync(join(repo, 'new.txt'), { force: true })
 
   await dropPullStash(repo)
-  assert.equal((await getSyncStatus(repo)).stashedAt, null)
+  assert.equal((await getSyncStatus(repo)).stash, null)
 })
 
 test('restore without a conflict removes the stash', async () => {
@@ -92,10 +95,10 @@ test('stashes of another branch are not offered here', async () => {
   writeFileSync(join(repo, 'c.txt'), 'untracked\n')
   await stashForPull(repo)
   run('checkout', '-q', '-b', 'other')
-  assert.equal((await getSyncStatus(repo)).stashedAt, null)
+  assert.equal((await getSyncStatus(repo)).stash, null)
   await assert.rejects(restorePullStash(repo), /no stashed changes/)
   run('checkout', '-q', 'main')
-  assert.ok((await getSyncStatus(repo)).stashedAt)
+  assert.ok((await getSyncStatus(repo)).stash)
 })
 
 test('Stash All Changes keeps one stash per branch, and restores like the pull stash', async () => {
@@ -108,7 +111,7 @@ test('Stash All Changes keeps one stash per branch, and restores like the pull s
   writeFileSync(join(repo, 'a.txt'), 'first\n')
   await stashAllChanges(repo)
   assert.equal(readFileSync(join(repo, 'a.txt'), 'utf8'), committed)
-  assert.ok((await getSyncStatus(repo)).stashedAt)
+  assert.ok((await getSyncStatus(repo)).stash)
 
   writeFileSync(join(repo, 'd.txt'), 'second\n')
   await stashAllChanges(repo)
@@ -121,4 +124,28 @@ test('Stash All Changes keeps one stash per branch, and restores like the pull s
   assert.deepEqual(run('stash', 'list', '--format=%gs').trim().split('\n'), ['On main: my own'])
   rmSync(join(repo, 'd.txt'))
   run('stash', 'drop', '-q')
+})
+
+test('lists and diffs the stashed files, untracked ones included', async () => {
+  writeFileSync(join(repo, 'a.txt'), 'one\nstashed\n')
+  writeFileSync(join(repo, 'e.txt'), 'brand new\n')
+  await stashAllChanges(repo)
+  const sha = (await getSyncStatus(repo)).stash?.sha
+  assert.ok(sha)
+
+  const files = await getStashFiles(repo, sha)
+  assert.deepEqual(
+    files.map(f => [f.path, f.status, f.additions, f.deletions]),
+    [
+      ['a.txt', 'modified', 1, 1],
+      ['e.txt', 'untracked', 1, 0],
+    ]
+  )
+  const tracked = await getStashDiff(repo, sha, files[0], 3, false)
+  assert.match(tracked.text, /^\+stashed$/m)
+  const untracked = await getStashDiff(repo, sha, files[1], 3, false)
+  assert.match(untracked.text, /^new file mode/m)
+  assert.match(untracked.text, /^\+brand new$/m)
+
+  await dropPullStash(repo)
 })

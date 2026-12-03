@@ -802,7 +802,7 @@ export async function getSyncStatus(root: string): Promise<SyncStatus> {
     behind,
     lastFetched,
     undoable: await getUndoableCommit(root),
-    stashedAt: (await findPullStash(root))?.date ?? null,
+    stash: await findPullStash(root).then(s => (s ? { sha: s.sha, date: s.date } : null)),
   }
 }
 
@@ -832,19 +832,20 @@ export interface PullStash {
   index: number
   branch: string
   date: number
+  sha: string
 }
 
-/** Parses `git stash list --format=%gs%x1f%ct`, keeping only the stashes made by Desktop View. */
+/** Parses `git stash list --format=%gs%x1f%ct%x1f%H`, keeping only the stashes made by Desktop View. */
 export function parsePullStashes(output: string): PullStash[] {
   const stashes: PullStash[] = []
   output
     .split('\n')
     .filter(Boolean)
     .forEach((line, index) => {
-      const [subject, date] = line.split('\x1f')
+      const [subject, date, sha] = line.split('\x1f')
       const message = StashMessages.find(m => subject.endsWith(`: ${m}`))
       if (message && subject.startsWith('On ')) {
-        stashes.push({ index, branch: subject.slice(3, -message.length - 2), date: Number(date) * 1000 })
+        stashes.push({ index, branch: subject.slice(3, -message.length - 2), date: Number(date) * 1000, sha })
       }
     })
   return stashes
@@ -853,7 +854,7 @@ export function parsePullStashes(output: string): PullStash[] {
 /** The newest Desktop View stash of the current branch ("Stash All Changes" or "Stash and Pull"). */
 export async function findPullStash(root: string): Promise<PullStash | null> {
   const branch = await getCurrentBranch(root)
-  const output = await git(root, ['stash', 'list', '--format=%gs%x1f%ct'])
+  const output = await git(root, ['stash', 'list', '--format=%gs%x1f%ct%x1f%H'])
   return parsePullStashes(output).find(s => s.branch === branch) ?? null
 }
 
@@ -880,6 +881,41 @@ export async function stashAllChanges(root: string): Promise<void> {
     // The new stash went on top, so the previous one moved down by one.
     await git(root, ['stash', 'drop', '--quiet', `stash@{${previous.index + 1}}`])
   }
+}
+
+/** The stash commit's third parent, holding its untracked files; null when it saved none. */
+async function stashUntrackedTree(root: string, sha: string): Promise<string | null> {
+  try {
+    return (await git(root, ['rev-parse', '--verify', '--quiet', `${sha}^3`])).trim()
+  } catch {
+    return null
+  }
+}
+
+/** Files saved in a stash: its tracked changes against the commit it was made on, then its untracked files. */
+export async function getStashFiles(root: string, sha: string): Promise<ChangedFile[]> {
+  const tracked = await getCommitFiles(root, sha)
+  const untrackedTree = await stashUntrackedTree(root, sha)
+  if (!untrackedTree) {
+    return tracked
+  }
+  const untracked = await getCommitFiles(root, untrackedTree)
+  return [...tracked, ...untracked.map(f => ({ ...f, status: 'untracked' as const }))]
+}
+
+/** Where a stashed file's version lives: the stash commit, or its third parent for untracked files. */
+export function stashFileRef(sha: string, file: ChangedFile): string {
+  return file.status === 'untracked' ? `${sha}^3` : sha
+}
+
+export async function getStashDiff(
+  root: string,
+  sha: string,
+  file: ChangedFile,
+  context: number,
+  hideWhitespace: boolean
+): Promise<DiffResult> {
+  return getCommitDiff(root, stashFileRef(sha, file), file, context, hideWhitespace)
 }
 
 async function runOnPullStash(root: string, command: 'pop' | 'drop'): Promise<void> {

@@ -13,6 +13,7 @@ and the pull requests of every git repository in the workspace.
   Several files can be selected (Shift/Ctrl+click) and discarded or included at once.
   **Stash All Changes** (right-click the header or a file) saves them aside, untracked files included;
   like GitHub Desktop, one stash is kept per branch, restored or discarded from the bar under the list.
+  Clicking that bar shows the stashed files and their diffs.
 - **Branches and sync**: the "Current branch" dropdown switches, creates, renames and deletes branches;
   the sync button fetches, pulls, pushes or publishes the branch through VS Code's git
   (same credentials). Commits not pushed yet are marked with ↑ in History.

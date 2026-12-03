@@ -1473,6 +1473,24 @@ body.vscode-light .hljs-tag {
   min-width: 0;
 }
 
+.stash-bar {
+  cursor: pointer;
+}
+
+.stash-bar:hover {
+  background: var(--dv-hover-bg);
+}
+
+.stash-bar.selected {
+  background: var(--dv-selected-bg);
+  color: var(--dv-selected-fg);
+}
+
+.stash-bar.selected .undo-label {
+  color: inherit;
+  opacity: 0.8;
+}
+
 .undo-label {
   font-size: 11px;
   color: var(--dv-fg-muted);

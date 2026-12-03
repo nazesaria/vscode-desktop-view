@@ -25,6 +25,7 @@ import {
   MultiCommitHeader,
   PullRequestHeader,
   PullRequestStateBadge,
+  StashHeader,
 } from './components/Headers'
 import { List } from './components/List'
 import { BranchCompare, Toolbar } from './components/Toolbar'
@@ -107,6 +108,10 @@ export function App() {
   const [description, setDescriptionValue] = useState(persisted.commitDescription ?? '')
   const [committing, setCommitting] = useState(false)
   const [lastCommit, setLastCommit] = useState<SyncStatus['undoable']>(null)
+  /** The stash bar is selected: the content pane shows the stashed files instead of a change. */
+  const [stashSelected, setStashSelected] = useState(false)
+  const [stashFiles, setStashFiles] = useState<{ sha: string; files: ChangedFile[] } | null>(null)
+  const [stashFilePath, setStashFilePath] = useState<string | null>(null)
 
   // History
   const [commits, setCommits] = useState<CommitSummary[]>([])
@@ -230,6 +235,9 @@ export function App() {
     setExcludedFiles(new Set())
     setLineExclusions(new Map())
     setLastCommit(null)
+    setStashSelected(false)
+    setStashFiles(null)
+    setStashFilePath(null)
     setContextLines(null)
     setPrs([])
     setPrsPage(0)
@@ -329,6 +337,11 @@ export function App() {
         case 'commitFiles':
           if (`${m.sha}:${m.oldestSha ?? ''}` === live.current.commitKey) {
             setCommitFiles({ sha: m.sha, oldestSha: m.oldestSha, files: m.files })
+          }
+          return
+        case 'stashFiles':
+          if (m.sha === live.current.syncStatus?.stash?.sha) {
+            setStashFiles({ sha: m.sha, files: m.files })
           }
           return
         case 'fileContent':
@@ -472,6 +485,23 @@ export function App() {
     }
   }, [commitFiles])
 
+  const stashSha = syncStatus?.stash?.sha ?? null
+  useEffect(() => {
+    if (!stashSha) {
+      setStashSelected(false)
+      setStashFiles(null)
+    } else if (stashSelected && stashFiles?.sha !== stashSha) {
+      setStashFiles(null)
+      post({ type: 'loadStashFiles', sha: stashSha })
+    }
+  }, [stashSelected, stashSha])
+
+  useEffect(() => {
+    if (stashFiles && stashFiles.files.length > 0 && !stashFiles.files.some(f => f.path === stashFilePath)) {
+      setStashFilePath(stashFiles.files[0].path)
+    }
+  }, [stashFiles])
+
   const prFiles = prCommit ? (prCommitFiles?.sha === prCommit ? prCommitFiles.files : null) : prDetail?.files ?? null
   useEffect(() => {
     if (prFiles && prFiles.length > 0 && !prFiles.some(f => f.path === prFilePath)) {
@@ -575,6 +605,10 @@ export function App() {
   // Diff
 
   const target: DiffTarget | null = useMemo(() => {
+    if (tab === 'changes' && stashSelected) {
+      const file = stashFiles?.sha === stashSha ? stashFiles?.files.find(f => f.path === stashFilePath) : undefined
+      return file && stashSha ? { source: { kind: 'stash', sha: stashSha }, file } : null
+    }
     if (tab === 'changes') {
       const file = changePaths.length > 1 ? undefined : changes?.find(f => f.path === changePath)
       return file ? { source: { kind: 'working' }, file } : null
@@ -597,9 +631,11 @@ export function App() {
       source: prCommit ? { kind: 'prCommit', number: selectedPr, sha: prCommit } : { kind: 'pr', number: selectedPr },
       file,
     }
-  }, [tab, changes, changePath, changePaths, commitFiles, selectedSha, selectedShas, commitFilePath, prFiles, prFilePath, selectedPr, prCommit])
+  }, [tab, stashSelected, stashFiles, stashFilePath, stashSha, changes, changePath, changePaths, commitFiles, selectedSha, selectedShas, commitFilePath, prFiles, prFilePath, selectedPr, prCommit])
 
-  const isLocalSource = target?.source.kind === 'commit' || target?.source.kind === 'working'
+  const isLocalSource =
+    target?.source.kind === 'commit' || target?.source.kind === 'working' || target?.source.kind === 'stash'
+  const workingSource = target?.source.kind === 'working'
   const targetKey = target
     ? JSON.stringify([target.source, target.file.path, target.file.status, isLocalSource && diffOptions.hideWhitespace])
     : ''
@@ -641,7 +677,7 @@ export function App() {
   // Commit selection (Changes tab)
 
   const workingDiff = useMemo(() => {
-    if (tab !== 'changes' || !target || diff?.status !== 'loaded') {
+    if (!workingSource || !target || diff?.status !== 'loaded') {
       return null
     }
     const { result } = diff
@@ -650,7 +686,7 @@ export function App() {
     }
     const hunks = parseDiff(result.text).hunks
     return { path: target.file.path, text: result.text, hunks, keys: selectableKeys(hunks) }
-  }, [diff, tab])
+  }, [diff, workingSource])
 
   // Line picks are only valid for the diff they were made on; drop them when the file changes.
   useEffect(() => {
@@ -796,10 +832,16 @@ export function App() {
     }
   }
 
+  const restoreStash = () => {
+    setFailure(null)
+    post({ type: 'restoreStash' })
+  }
+  const discardStash = () => post({ type: 'discardStash' })
+
   const diffView = (
     <DiffView
       file={target?.file ?? null}
-      emptyText={tab === 'changes' && changePaths.length > 1 ? `${changePaths.length} files selected` : undefined}
+      emptyText={tab === 'changes' && !stashSelected && changePaths.length > 1 ? `${changePaths.length} files selected` : undefined}
       state={diff}
       options={diffOptions}
       whitespaceSupported={isLocalSource}
@@ -808,7 +850,7 @@ export function App() {
       selection={lineSelection}
       onDiscard={discardLines}
       selectionNote={
-        tab === 'changes' && diffOptions.hideWhitespace
+        workingSource && diffOptions.hideWhitespace
           ? 'Lines cannot be selected or discarded while whitespace changes are hidden.'
           : undefined
       }
@@ -920,13 +962,15 @@ export function App() {
                   root={repo.root}
                   files={changes}
                   source={{ kind: 'working' }}
-                  selectedPath={changePath}
+                  selectedPath={stashSelected ? null : changePath}
                   onSelect={f => {
+                    setStashSelected(false)
                     setChangePath(f.path)
                     setChangePaths([f.path])
                   }}
-                  selectedPaths={changePaths}
+                  selectedPaths={stashSelected ? [] : changePaths}
                   onMultiSelect={(files, focus) => {
+                    setStashSelected(false)
                     setChangePath(focus.path)
                     setChangePaths(files.map(f => f.path))
                   }}
@@ -970,14 +1014,13 @@ export function App() {
                     ) : null
                   }
                 />
-                {syncStatus?.stashedAt ? (
+                {syncStatus?.stash ? (
                   <StashBar
-                    date={syncStatus.stashedAt}
-                    onRestore={() => {
-                      setFailure(null)
-                      post({ type: 'restoreStash' })
-                    }}
-                    onDiscard={() => post({ type: 'discardStash' })}
+                    date={syncStatus.stash.date}
+                    selected={stashSelected}
+                    onSelect={() => setStashSelected(true)}
+                    onRestore={restoreStash}
+                    onDiscard={discardStash}
                   />
                 ) : null}
                 {operation ? null : (
@@ -1151,7 +1194,28 @@ export function App() {
 
         <div className="content">
           {tab === 'changes' ? (
-            changes && changes.length === 0 ? (
+            stashSelected && syncStatus?.stash ? (
+              withFiles(
+                <StashHeader
+                  date={syncStatus.stash.date}
+                  files={stashFiles?.files ?? null}
+                  onRestore={restoreStash}
+                  onDiscard={discardStash}
+                />,
+                stashFiles ? (
+                  <FileList
+                    root={repo.root}
+                    files={stashFiles.files}
+                    source={{ kind: 'stash', sha: stashFiles.sha }}
+                    selectedPath={stashFilePath}
+                    onSelect={f => setStashFilePath(f.path)}
+                    onOpenDiff={() => openInEditor()}
+                  />
+                ) : (
+                  <Loading />
+                )
+              )
+            ) : changes && changes.length === 0 ? (
               <Placeholder icon="check">No local changes</Placeholder>
             ) : (
               diffView

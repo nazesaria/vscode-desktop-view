@@ -94,6 +94,8 @@ export type DiffSource =
   | { kind: 'working' }
   | { kind: 'pr'; number: number }
   | { kind: 'prCommit'; number: number; sha: string }
+  /** A stash commit: its tracked changes against the commit it was made on, and its untracked files. */
+  | { kind: 'stash'; sha: string }
 
 export type BranchCompareMode = 'behind' | 'ahead'
 
@@ -119,8 +121,8 @@ export interface SyncStatus {
   lastFetched: number | null
   /** HEAD, when Undo can take it back: a local-only, non-merge commit. */
   undoable: { sha: string; summary: string; date: number } | null
-  /** When the changes stashed by "Stash and Pull" on this branch were saved, in milliseconds. */
-  stashedAt: number | null
+  /** The changes stashed by Desktop View on this branch, and when they were saved, in milliseconds. */
+  stash: { sha: string; date: number } | null
 }
 
 export type SyncAction = 'fetch' | 'pull' | 'push' | 'publish'
@@ -201,6 +203,7 @@ export type WebviewToHost =
   | { type: 'loadBranches' }
   | { type: 'loadCommitFiles'; sha: string; oldestSha?: string }
   | { type: 'loadChanges' }
+  | { type: 'loadStashFiles'; sha: string }
   | { type: 'loadDiff'; requestId: number; request: DiffRequest }
   /** Full text of a file, used to expand diff context. `ref` null reads the working tree. */
   | { type: 'loadFileContent'; requestId: number; ref: string | null; path: string }
@@ -250,6 +253,7 @@ export type HostToWebview =
   | { type: 'operationFailed'; title: string; message: string; canStash: boolean }
   | { type: 'commitFiles'; sha: string; oldestSha?: string; files: ChangedFile[] }
   | { type: 'changes'; files: ChangedFile[]; operation: OperationState | null }
+  | { type: 'stashFiles'; sha: string; files: ChangedFile[] }
   | { type: 'diff'; requestId: number; result: DiffResult }
   | { type: 'fileContent'; requestId: number; text: string | null }
   | { type: 'committed'; sha: string; summary: string; canUndo: boolean }

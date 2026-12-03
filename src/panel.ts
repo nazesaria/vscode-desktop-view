@@ -38,6 +38,9 @@ import {
   stageResolvedConflicts,
   stashAllChanges,
   findPullStash,
+  getStashDiff,
+  getStashFiles,
+  stashFileRef,
   renameBranch,
   restoreToHead,
   undoLastCommit,
@@ -398,6 +401,11 @@ export class DesktopViewPanel implements vscode.Disposable {
         this.post({ type: 'changes', files, operation })
         return
       }
+      case 'loadStashFiles': {
+        const files = await getStashFiles(root, message.sha)
+        this.post({ type: 'stashFiles', sha: message.sha, files })
+        return
+      }
       case 'loadDiff': {
         const { source, file, hideWhitespace } = message.request
         const { context } = this.config()
@@ -406,6 +414,8 @@ export class DesktopViewPanel implements vscode.Disposable {
           result = await getCommitDiff(root, source.sha, file, context, hideWhitespace, source.oldestSha)
         } else if (source.kind === 'working') {
           result = await getWorkingDiff(root, file, context, hideWhitespace)
+        } else if (source.kind === 'stash') {
+          result = await getStashDiff(root, source.sha, file, context, hideWhitespace)
         } else {
           // The webview renders pull request diffs straight from the GitHub patch.
           throw new Error('Pull request diffs are not loaded through git')
@@ -663,6 +673,12 @@ export async function openDiffInEditor(deps: PanelDeps, root: string, source: Di
     left = file.status === 'untracked' || file.status === 'added' ? gitUri(oldUri, EmptyTreeSha) : gitUri(oldUri, 'HEAD')
     right = newUri
     label = title('Working Tree')
+  } else if (source.kind === 'stash') {
+    const head = stashFileRef(source.sha, file)
+    const base = await commitBase(root, head)
+    left = gitUri(oldUri, file.status === 'untracked' ? EmptyTreeSha : base)
+    right = gitUri(newUri, file.status === 'deleted' ? EmptyTreeSha : head)
+    label = title('Stashed Changes')
   } else {
     let base: string | null
     let head: string
@@ -754,6 +770,8 @@ export async function openFileAtRevision(deps: PanelDeps, root: string, source: 
       return
     }
     ref = (await deps.github.getPullRequest(repo.github, source.number)).pr.headSha
+  } else if (source.kind === 'stash') {
+    ref = stashFileRef(source.sha, file)
   } else {
     ref = source.sha
   }

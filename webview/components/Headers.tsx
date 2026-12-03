@@ -3,6 +3,7 @@ import { ChangedFile, CommitSummary, PullRequestSummary, RepoInfo } from '../../
 import { absoluteTime, avatarForEmail, relativeTime } from '../format'
 import { post } from '../vscode-api'
 import { Avatar, Icon, IconButton, Stats } from './Common'
+import { StashButtons } from './CommitBox'
 
 function sumStats(files: ReadonlyArray<ChangedFile> | null) {
   if (!files) {
@@ -121,6 +122,30 @@ export function PullRequestHeader(props: { pr: PullRequestSummary; commitCount: 
           <Icon name="git-commit" /> {props.commitCount}
         </span>
         <Stats additions={pr.additions} deletions={pr.deletions} />
+      </div>
+    </div>
+  )
+}
+
+export function StashHeader(props: {
+  date: number
+  files: ReadonlyArray<ChangedFile> | null
+  onRestore: () => void
+  onDiscard: () => void
+}) {
+  return (
+    <div className="details-header">
+      <div className="header-title">
+        <Icon name="archive" />
+        <span>Stashed changes</span>
+        <span className="spacer" />
+        <StashButtons onRestore={props.onRestore} onDiscard={props.onDiscard} />
+      </div>
+      <div className="header-meta">
+        <span className="meta-item" title={absoluteTime(props.date)}>
+          {relativeTime(props.date)}
+        </span>
+        <Stats {...sumStats(props.files)} />
       </div>
     </div>
   )

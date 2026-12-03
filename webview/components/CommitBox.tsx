@@ -64,21 +64,61 @@ export function CommitBox(props: CommitBoxProps) {
   )
 }
 
-export function StashBar(props: { date: number; onRestore: () => void; onDiscard: () => void }) {
+/** Like GitHub Desktop, clicking the bar shows the stashed files and their diff. */
+export function StashBar(props: {
+  date: number
+  selected: boolean
+  onSelect: () => void
+  onRestore: () => void
+  onDiscard: () => void
+}) {
   useMinuteTick()
   return (
-    <div className="undo-bar">
+    <div
+      className={`undo-bar stash-bar ${props.selected ? 'selected' : ''}`}
+      role="button"
+      tabIndex={0}
+      aria-pressed={props.selected}
+      title="Show the stashed changes"
+      onClick={props.onSelect}
+      onKeyDown={e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          props.onSelect()
+        }
+      }}
+    >
       <div className="undo-text">
         <span className="undo-label">Stashed changes: {relativeTime(props.date)}</span>
         <span className="ellipsis">Restore them on this branch, or discard them</span>
       </div>
-      <button className="secondary-button" onClick={props.onRestore}>
+      <StashButtons onRestore={props.onRestore} onDiscard={props.onDiscard} />
+    </div>
+  )
+}
+
+export function StashButtons(props: { onRestore: () => void; onDiscard: () => void }) {
+  return (
+    <>
+      <button
+        className="secondary-button"
+        onClick={e => {
+          e.stopPropagation()
+          props.onRestore()
+        }}
+      >
         Restore
       </button>
-      <button className="secondary-button" onClick={props.onDiscard}>
+      <button
+        className="secondary-button"
+        onClick={e => {
+          e.stopPropagation()
+          props.onDiscard()
+        }}
+      >
         Discard
       </button>
-    </div>
+    </>
   )
 }
 

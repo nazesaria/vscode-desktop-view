@@ -49,7 +49,7 @@ Inside a tab, the "Current repository" dropdown switches repository (Ctrl+Click 
 ## Profiles
 
 A profile is a named set of repositories from anywhere on disk, available in every workspace.
-Create one with **+** in the Repositories view, then add repositories one by one, pick them from the
+Create one with **New Profile...** in the Repositories view's **...** menu, then add repositories one by one, pick them from the
 current workspace, or add a folder that is scanned for repositories (ones cloned there later show up
 on their own). The view then groups the workspace's repositories and each profile's; a tab opened
 from a profile lists that profile's repositories in its "Current repository" dropdown, which also
@@ -57,6 +57,10 @@ switches between the workspace and the profiles.
 
 Right-click a repository, in the view or the dropdown, to **Set Alias...**: a name shown instead
 of its folder name, everywhere (`desktopView.repositoryAliases`).
+
+**Group Workspace by Folder**, in the same **...** menu, puts the workspace's repositories that share
+a parent folder (`~/projects/a`, `~/projects/b`) under that folder; **Show Workspace as List** undoes
+it (`desktopView.groupWorkspaceByFolder`).
 
 Profiles are kept in the user setting `desktopView.profiles`, with paths under the home folder
 written as `~/…`, so Settings Sync carries them to other machines. Repositories not cloned on this

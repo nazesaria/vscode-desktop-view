@@ -132,6 +132,10 @@ export async function activate(context: vscode.ExtensionContext) {
       await repositoryView.reveal({ kind: 'scope', profile: name }, { expand: true }).then(undefined, () => undefined)
     }
   })
+  const groupWorkspaceByFolder = (group: boolean) =>
+    vscode.workspace.getConfiguration('desktopView').update('groupWorkspaceByFolder', group, vscode.ConfigurationTarget.Global)
+  command('desktopView.groupWorkspaceByFolder', () => groupWorkspaceByFolder(true))
+  command('desktopView.listWorkspace', () => groupWorkspaceByFolder(false))
   const onProfile = (fn: (name: string) => unknown) => (node?: RepositoryNode) =>
     node?.kind === 'scope' && node.profile !== null ? fn(node.profile) : undefined
   command('desktopView.profile.add', onProfile(name => profiles.addInteractive(name)))

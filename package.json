@@ -178,6 +178,18 @@
         "icon": "$(add)"
       },
       {
+        "command": "desktopView.groupWorkspaceByFolder",
+        "title": "Group Workspace by Folder",
+        "category": "Desktop View",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "desktopView.listWorkspace",
+        "title": "Show Workspace as List",
+        "category": "Desktop View",
+        "icon": "$(list-flat)"
+      },
+      {
         "command": "desktopView.profile.add",
         "title": "Add to Profile...",
         "category": "Desktop View",
@@ -248,14 +260,24 @@
     "menus": {
       "view/title": [
         {
-          "command": "desktopView.newProfile",
+          "command": "desktopView.refreshRepositories",
           "when": "view == desktopView.repositories",
           "group": "navigation"
         },
         {
-          "command": "desktopView.refreshRepositories",
+          "command": "desktopView.newProfile",
           "when": "view == desktopView.repositories",
-          "group": "navigation"
+          "group": "1_profiles@1"
+        },
+        {
+          "command": "desktopView.groupWorkspaceByFolder",
+          "when": "view == desktopView.repositories && !config.desktopView.groupWorkspaceByFolder",
+          "group": "2_view@1"
+        },
+        {
+          "command": "desktopView.listWorkspace",
+          "when": "view == desktopView.repositories && config.desktopView.groupWorkspaceByFolder",
+          "group": "2_view@1"
         }
       ],
       "scm/title": [
@@ -273,6 +295,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "desktopView.groupWorkspaceByFolder",
+          "when": "!config.desktopView.groupWorkspaceByFolder"
+        },
+        {
+          "command": "desktopView.listWorkspace",
+          "when": "config.desktopView.groupWorkspaceByFolder"
+        },
         {
           "command": "desktopView.openScmRepository",
           "when": "false"
@@ -577,6 +607,11 @@
     "configuration": {
       "title": "Desktop View",
       "properties": {
+        "desktopView.groupWorkspaceByFolder": {
+          "type": "boolean",
+          "default": false,
+          "description": "In the Repositories view, group the workspace's repositories that share a parent folder under that folder."
+        },
         "desktopView.repositoryScanDepth": {
           "type": "number",
           "default": 4,

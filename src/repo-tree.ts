@@ -1,6 +1,8 @@
+import * as os from 'os'
 import * as path from 'path'
 import * as vscode from 'vscode'
 import { getCurrentBranch } from './git'
+import { collapseHome } from './profile-config'
 import { ProfileStore } from './profiles'
 import { repositoryQualifiers } from './repo-names'
 import { RepoRegistry } from './repos'
@@ -17,6 +19,8 @@ export type RepositoryNode =
   | { kind: 'scope'; profile: Scope }
   /** Only for a scanned folder that is not on this machine: its repositories are listed on their own. */
   | { kind: 'folder'; profile: string; entry: string; path: string }
+  /** Workspace repositories sharing a parent folder, with `desktopView.groupWorkspaceByFolder`. */
+  | { kind: 'group'; profile: null; path: string }
   | {
       kind: 'repo'
       root: string
@@ -52,6 +56,11 @@ export class RepositoryTree
       // Fires on every status change, in bursts; only the branch is shown.
       repos.onDidChangeRepoState(() => this.refresh()),
       profiles.onDidChange(() => this.refresh()),
+      vscode.workspace.onDidChangeConfiguration(e => {
+        if (e.affectsConfiguration('desktopView.groupWorkspaceByFolder')) {
+          this.refresh()
+        }
+      }),
     ]
   }
 
@@ -69,21 +78,59 @@ export class RepositoryTree
     return roots.map(root => ({ kind: 'repo', root, profile, siblings: roots }))
   }
 
+  private get groupByFolder(): boolean {
+    return vscode.workspace.getConfiguration('desktopView').get<boolean>('groupWorkspaceByFolder', false)
+  }
+
+  /** Parent folders holding more than one workspace repository, with those repositories. */
+  private workspaceGroups(): Map<string, string[]> {
+    const byParent = new Map<string, string[]>()
+    for (const root of this.repos.roots) {
+      const parent = path.dirname(root)
+      byParent.set(parent, [...(byParent.get(parent) ?? []), root])
+    }
+    return new Map([...byParent].filter(([, roots]) => roots.length > 1).sort(([a], [b]) => a.localeCompare(b)))
+  }
+
+  /** The folder's name, with its parent's when another group has the same name. */
+  private groupLabel(folder: string): string {
+    const name = path.basename(folder)
+    const repeated = [...this.workspaceGroups().keys()].some(other => other !== folder && path.basename(other) === name)
+    return repeated ? `${path.basename(path.dirname(folder))}/${name}` : name
+  }
+
+  private async workspaceChildren(): Promise<RepositoryNode[]> {
+    const roots = this.repos.roots
+    await this.withBranches(roots)
+    if (!this.groupByFolder) {
+      return this.repoNodes(roots, null)
+    }
+    const groups = this.workspaceGroups()
+    const grouped = new Set([...groups.values()].flat())
+    return [
+      ...[...groups.keys()].map(parent => ({ kind: 'group' as const, profile: null, path: parent })),
+      ...roots.filter(root => !grouped.has(root)).map(root => ({ kind: 'repo' as const, root, profile: null, siblings: roots })),
+    ]
+  }
+
   async getChildren(element?: RepositoryNode): Promise<RepositoryNode[]> {
     if (!element) {
       const names = this.profiles.names
       if (names.length === 0) {
-        await this.withBranches(this.repos.roots)
-        return this.repoNodes(this.repos.roots, null)
+        return this.workspaceChildren()
       }
       return [{ kind: 'scope', profile: null }, ...names.map(profile => ({ kind: 'scope' as const, profile }))]
+    }
+    if (element.kind === 'group') {
+      const roots = this.workspaceGroups().get(element.path) ?? []
+      await this.withBranches(roots)
+      return this.repoNodes(roots, null)
     }
     if (element.kind !== 'scope') {
       return []
     }
     if (element.profile === null) {
-      await this.withBranches(this.repos.roots)
-      return this.repoNodes(this.repos.roots, null)
+      return this.workspaceChildren()
     }
     const profile = element.profile
     const resolved = await this.profiles.resolve(profile)
@@ -139,6 +186,12 @@ export class RepositoryTree
   }
 
   getParent(node: RepositoryNode): RepositoryNode | undefined {
+    if (node.kind === 'repo' && node.profile === null && this.groupByFolder) {
+      const parent = path.dirname(node.root)
+      if (this.workspaceGroups().has(parent)) {
+        return { kind: 'group', profile: null, path: parent }
+      }
+    }
     return node.kind === 'scope' || this.profiles.names.length === 0 ? undefined : { kind: 'scope', profile: node.profile }
   }
 
@@ -153,6 +206,15 @@ export class RepositoryTree
       item.iconPath = new vscode.ThemeIcon(node.profile === null ? 'root-folder' : 'layers')
       item.contextValue = node.profile === null ? 'desktopView.workspace' : 'desktopView.profile'
       item.tooltip = node.profile === null ? 'Repositories of this workspace' : `Profile "${node.profile}"`
+      return item
+    }
+    if (node.kind === 'group') {
+      const item = new vscode.TreeItem(this.groupLabel(node.path), vscode.TreeItemCollapsibleState.Expanded)
+      item.id = `group:${node.path}`
+      item.iconPath = vscode.ThemeIcon.Folder
+      item.resourceUri = vscode.Uri.file(node.path)
+      item.tooltip = collapseHome(node.path, os.homedir())
+      item.contextValue = 'desktopView.workspaceFolder'
       return item
     }
     if (node.kind === 'folder') {

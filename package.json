@@ -97,6 +97,11 @@
         "category": "Desktop View"
       },
       {
+        "command": "desktopView.ctx.copyRelativePath",
+        "title": "Copy Relative Path",
+        "category": "Desktop View"
+      },
+      {
         "command": "desktopView.ctx.openFile",
         "title": "Open File",
         "category": "Desktop View"
@@ -285,6 +290,10 @@
           "when": "false"
         },
         {
+          "command": "desktopView.ctx.copyRelativePath",
+          "when": "false"
+        },
+        {
           "command": "desktopView.ctx.openFile",
           "when": "false"
         },
@@ -423,6 +432,11 @@
           "command": "desktopView.ctx.copyPath",
           "when": "webviewId == desktopView && webviewSection == file",
           "group": "1_copy@1"
+        },
+        {
+          "command": "desktopView.ctx.copyRelativePath",
+          "when": "webviewId == desktopView && webviewSection == file",
+          "group": "1_copy@2"
         },
         {
           "command": "desktopView.ctx.openPullRequestOnGitHub",

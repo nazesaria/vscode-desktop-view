@@ -164,8 +164,13 @@ export async function activate(context: vscode.ExtensionContext) {
   // Context menu entries contributed to `webview/context`.
   command('desktopView.ctx.copySha', (a: WebviewContextArgs) => a.sha && vscode.env.clipboard.writeText(a.sha))
   const contextFiles = (a: WebviewContextArgs): ChangedFile[] => (a.files ? JSON.parse(a.files) : [])
+  const contextPaths = (a: WebviewContextArgs): string[] => (a.files ? contextFiles(a).map(f => f.path) : a.path ? [a.path] : [])
   command('desktopView.ctx.copyPath', (a: WebviewContextArgs) => {
-    const paths = a.files ? contextFiles(a).map(f => f.path) : a.path ? [a.path] : []
+    const paths = a.root ? contextPaths(a).map(p => path.join(a.root!, p)) : []
+    return paths.length > 0 && vscode.env.clipboard.writeText(paths.join('\n'))
+  })
+  command('desktopView.ctx.copyRelativePath', (a: WebviewContextArgs) => {
+    const paths = contextPaths(a)
     return paths.length > 0 && vscode.env.clipboard.writeText(paths.join('\n'))
   })
   command('desktopView.ctx.openCommitOnGitHub', (a: WebviewContextArgs) => a.url && vscode.env.openExternal(vscode.Uri.parse(a.url)))
